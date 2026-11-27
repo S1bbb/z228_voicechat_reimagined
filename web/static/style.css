@@ -309,6 +309,20 @@ a:hover {
 .login-card > p {
   margin: 0 0 20px;
 }
+.login-gitlab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  margin-top: 8px;
+}
+.login-mode {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  min-height: 40px;
+}
+.feature-account-form { max-width: 420px; }
 
 /* ---------- раскладка ---------- */
 
@@ -1004,6 +1018,156 @@ a:hover {
 }
 .md-spoiler:not(.shown) .md-copy {
   visibility: hidden;
+}
+.channel-lock {
+  flex: none;
+  color: var(--text-muted);
+  display: inline-flex;
+}
+.channel-kind {
+  width: 100%;
+  min-height: 52px;
+  color: var(--text-normal);
+  font: inherit;
+  text-align: left;
+}
+.channel-kind .small { display: block; }
+.channel-access-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.channel-access-options {
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.channel-access-options legend { padding: 0 4px; }
+.channel-access-list { overflow: auto; max-height: 170px; }
+.channel-access-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.channel-access-switch { min-height: 44px; }
+.channel-access-check input {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+.voice-invite-card {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.voice-invite-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius);
+  color: var(--text-normal);
+  background: var(--brand-dim);
+}
+.voice-invite-info { display: grid; min-width: 0; }
+.file-preview {
+  overflow: hidden;
+  width: min(420px, 100%);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.file-preview-cover {
+  display: block;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  color: white;
+  background: #16191f;
+  cursor: pointer;
+}
+.file-preview-cover:focus-visible { outline-offset: -4px; }
+.file-preview-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #16191f;
+}
+.file-preview-cover .file-preview-video { pointer-events: none; }
+.file-preview-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.14);
+}
+.file-preview-cover:hover .file-preview-play { background: rgba(0, 0, 0, 0.28); }
+.file-preview-duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #15171b;
+  font: 600 12px var(--font);
+}
+.file-preview-meta {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px 6px 12px;
+}
+.file-preview-name { min-width: 0; overflow-wrap: anywhere; }
+.file-preview-name small { color: var(--text-muted); display: block; }
+.file-preview-download { min-width: 38px; min-height: 38px; flex: none; }
+.attachment-text-preview {
+  max-height: min(300px, 42vh);
+  overflow: auto;
+  padding: 12px;
+  margin: 0 0 12px;
+  background: var(--code-bg);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+}
+.feature-settings-form,
+.feature-copy-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 640px;
+}
+.feature-settings-form .field,
+.feature-copy-field .field { flex: 1 1 200px; margin: 0; min-width: 0; }
+.gitlab-hook-settings { display: grid; gap: 12px; margin-top: 24px; justify-items: start; }
+.feature-copy-field { width: 100%; }
+@media (max-width: 460px) {
+  .channel-access-grid { grid-template-columns: minmax(0, 1fr); }
+  .channel-access-list { max-height: 110px; }
+  .channel-access-check { min-height: 44px; }
+  .file-preview-download { min-width: 44px; min-height: 44px; }
 }
 .md-quote {
   display: inline-block;

@@ -85,7 +85,7 @@ type VoiceStats struct {
 
 // VoiceStats — кто где сколько сидел с момента since (0 — за всё время). active — id идущих сессий,
 // у них конец считаем «сейчас». Когда именно кто сидел — наружу не отдаём, только суммы.
-func (s *Store) VoiceStats(ctx context.Context, since, now int64, active map[int64]bool) (VoiceStats, error) {
+func (s *Store) VoiceStats(ctx context.Context, since, now int64, active map[int64]bool, visible ...map[int64]bool) (VoiceStats, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, nick_key, nick, channel_id, channel_name, started_at, ended_at FROM voice_sessions
 		WHERE ended_at>? AND nick_key NOT IN (SELECT nick FROM bans) ORDER BY started_at`, since)
 	if err != nil {
@@ -108,6 +108,9 @@ func (s *Store) VoiceStats(ctx context.Context, since, now int64, active map[int
 		)
 		if err := rows.Scan(&id, &key, &nick, &chID, &chName, &start, &end); err != nil {
 			return VoiceStats{}, err
+		}
+		if len(visible) != 0 && !visible[0][chID] {
+			continue
 		}
 		live := active[id]
 		if live {

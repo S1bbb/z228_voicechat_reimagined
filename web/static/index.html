@@ -26,16 +26,22 @@
         <div class="login-brand">ZALUPA228</div>
         <h1 id="loginTitle">С возвращением!</h1>
         <p class="muted" id="loginSubtitle">Как тебя называть?</p>
-        <label class="field">
+        <label class="field" id="loginNickField">
           <span>Ник</span>
-          <input id="loginNick" maxlength="32" required autofocus />
+          <input id="loginNick" name="username" maxlength="32" autocomplete="username" required autofocus />
+        </label>
+        <label class="field" id="loginAccountField">
+          <span>Пароль аккаунта</span>
+          <input id="loginAccountPassword" name="password" type="password" minlength="10" maxlength="256" autocomplete="current-password" required />
         </label>
         <label class="field" id="loginPasswordField" hidden>
           <span>Ключ доступа</span>
           <input id="loginPassword" type="password" autocomplete="off" placeholder="из ссылки-приглашения" />
         </label>
-        <p id="loginError" class="form-error" hidden></p>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Войти</button>
+        <a class="btn btn-block login-gitlab" id="loginGitLab" href="/auth/gitlab/start" hidden>Войти через GitLab</a>
+        <button class="login-app small login-mode" id="loginMode" type="button">Создать аккаунт</button>
         <p class="muted small" id="loginHint"></p>
         <a href="#" class="login-app small" id="loginApp" hidden>Скачать приложение для Windows</a>
       </form>
@@ -90,6 +96,7 @@
           <h2 id="headerTitle"></h2>
           <span class="main-header-topic" id="headerTopic"></span>
           <div class="spacer"></div>
+          <button class="icon-btn" id="voiceInviteBtn" title="Пригласить в голос" aria-label="Пригласить в голос" data-icon="speaker" hidden></button>
           <button class="icon-btn" id="pinsBtn" title="Закреплённые сообщения" data-icon="pin"></button>
           <label class="header-search" id="headerSearch">
             <input id="searchInput" type="search" placeholder="Поиск" autocomplete="off" maxlength="100" />

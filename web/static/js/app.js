@@ -39,6 +39,10 @@ const S = {
   nick: lsGet("z228.nick", ""),
   returning: !!lsGet("z228.nick", ""), // заходил сюда раньше (для «Что нового»)
   password: lsGet("z228.password", ""),
+  accountToken: lsGet("z228.accountToken", ""),
+  accountPassword: "",
+  gitlabSession: lsGet("z228.gitlabSession", false),
+  creatingAccount: false,
   adminToken: lsGet("z228.adminToken", ""),
   ws: null,
   wsWanted: false,
@@ -178,11 +182,18 @@ function wsUrl() {
 }
 
 function connect() {
+  if (!window.isSecureContext) {
+    showLogin("Для входа откройте сервер по HTTPS.");
+    return;
+  }
   S.wsWanted = true;
   const ws = new WebSocket(wsUrl());
   S.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken }));
+    ws.send(JSON.stringify({
+      type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken,
+      accountToken: S.accountToken, accountPassword: S.accountPassword, registerAccount: S.creatingAccount, gitlabLogin: S.gitlabSession,
+    }));
   };
   ws.onmessage = (e) => {
     let m;
@@ -238,6 +249,10 @@ function onMessage(m) {
       return onReady(m);
     case "hello-rejected":
       disconnect();
+      if (m.reason === "account") {
+        clearAccountSession();
+        $("#loginAccountPassword").value = "";
+      }
       if (m.reason === "key" || m.reason === "password" || m.reason === "banned") {
         S.password = "";
         lsSet("z228.password", "");
@@ -251,6 +266,7 @@ function onMessage(m) {
     case "kicked":
       lsSet("z228.voice", 0);
       disconnect();
+      if (m.reason === "account") clearAccountSession();
       if (m.reason === "key" || m.reason === "banned") {
         S.password = "";
         lsSet("z228.password", "");
@@ -268,9 +284,45 @@ function onMessage(m) {
       updateQualityEls(m.userId);
       return;
     case "channels":
+      for (const ch of S.channels) {
+        if (!m.channels.some((next) => next.id === ch.id)) {
+          S.msgs.delete(ch.id);
+          S.unread.delete(ch.id);
+          if (S.textId === ch.id) closeLightbox();
+        }
+      }
       S.channels = m.channels;
-      if (!isTextLike(channelById(S.textId))) selectText((textChannels()[0] || {}).id);
+      if (S.view === "voice" && !channelById(S.stageVoiceId)) S.view = "text";
+      if (!isTextLike(channelById(S.textId))) {
+        S.textId = 0;
+        selectText(textChannels()[0]?.id || S.dms[0]?.id);
+      }
       renderAll();
+      if (isAdminSection()) renderSettings();
+      return;
+    case "channel-created":
+      if (m.kind === "text") selectText(m.id);
+      else toast("Голосовой канал создан.", "ok");
+      return;
+    case "voice-invite-sent":
+      toast(`Приглашение отправлено · ${m.name}`, "ok");
+      return;
+    case "upload-limit":
+      S.maxUploadBytes = m.maxUploadBytes;
+      if (settingsSection === "adm-files") {
+        toast("Лимит загрузки обновлён.", "ok");
+        renderSettings();
+      }
+      return;
+    case "gitlab-settings":
+      S.gitlab = m;
+      S.gitlabRequested = false;
+      if (m.saved) toast("Настройки GitLab сохранены.", "ok");
+      if (settingsSection === "adm-gitlab") renderSettings();
+      return;
+    case "account-password-saved":
+      toast(`Пароль обновлён · ${m.name}`, "ok");
+      if (settingsSection === "adm-accounts") renderSettings();
       return;
     case "history":
       return onHistory(m);
@@ -413,8 +465,17 @@ function onReady(m) {
   S.ready = true;
   S.reconnectDelay = 1000;
   S.me = { id: m.sessionId, nickname: m.nickname };
+  S.mediaToken = m.mediaToken || "";
+  S.gitlab = null;
+  S.gitlabRequested = false;
   S.nick = m.nickname;
   lsSet("z228.nick", S.nick);
+  S.accountToken = m.accountToken || "";
+  lsSet("z228.accountToken", S.accountToken);
+  lsSet("z228.gitlabSession", S.gitlabSession);
+  S.accountPassword = "";
+  S.creatingAccount = false;
+  $("#loginAccountPassword").value = "";
   if (S.password) lsSet("z228.password", S.password);
   S.admin = !!m.admin;
   S.server = m.server || S.server;
@@ -438,7 +499,7 @@ function onReady(m) {
   $("#serverSlogan").textContent = S.server.slogan || "";
   $("#serverSlogan").hidden = !S.server.slogan;
 
-  if (!isTextLike(channelById(S.textId))) S.textId = (textChannels()[0] || {}).id || 0;
+  if (!isTextLike(channelById(S.textId))) S.textId = textChannels()[0]?.id || S.dms[0]?.id || 0;
   selectText(S.textId, S.view !== "text");
   renderAll();
   if (!S.newsChecked) {
@@ -699,7 +760,7 @@ function playSfx(kind) {
 // ============================================================ навигация
 
 function selectText(id, keepView = false) {
-  if (!id) return;
+  if (!isTextLike(channelById(id))) return;
   S.textId = id;
   lsSet("z228.lastChannel", id);
   if (!keepView) S.view = "text";
@@ -709,6 +770,7 @@ function selectText(id, keepView = false) {
   if (!st.loaded) requestHistory(id);
   closeMobileSidebar();
   renderAll();
+  renderPending();
   if (S.view === "text") {
     renderMessages({ toBottom: true });
     markRead(id);
@@ -913,8 +975,12 @@ function categoryHead(key, label, extra = null) {
 function renderChannels() {
   const root = $("#channels");
   root.innerHTML = "";
-  const addBtn = (kind) =>
-    can("channels") ? h("button.icon-btn", { title: "Создать канал", html: icon("plus", 16), onclick: (e) => (e.stopPropagation(), createChannelDialog(kind)) }) : null;
+  const addBtn = (kind) => h("button.icon-btn", {
+    type: "button",
+    title: kind === "text" ? "Создать текстовый канал" : "Создать голосовой канал",
+    html: icon("plus", 16),
+    onclick: (e) => (e.stopPropagation(), createChannelDialog(kind)),
+  });
 
   if ((S.dms || []).length) {
     root.append(categoryHead("dm", "Личные сообщения"));
@@ -948,6 +1014,7 @@ function renderChannels() {
         },
         h("span", { html: icon("hash", 20) }),
         h("span.name", null, ch.name),
+        ch.access ? channelLock() : null,
         u && u.mentions ? h("span.badge", null, u.mentions) : null
       )
     );
@@ -985,7 +1052,8 @@ function renderChannels() {
           },
         },
         h("span", { html: icon("speaker", 20) }),
-        h("span.name", null, ch.name)
+        h("span.name", null, ch.name),
+        ch.access ? channelLock() : null
       )
     );
     const members = voiceMembers(ch.id);
@@ -1039,18 +1107,25 @@ function avatarFor(u, size) {
 }
 
 function renderHeader() {
+  const active = channelById(S.view === "voice" ? S.stageVoiceId : S.textId);
+  const validText = S.view === "text" && isTextLike(active);
+  $("#composerInput").disabled = !validText;
+  $("#attachBtn").disabled = !validText;
+  const invite = $("#voiceInviteBtn");
+  invite.hidden = !validText || active.kind !== "dm" || !myVoiceChannel();
+  invite.onclick = () => send("voice-invite", { name: active.peer });
   if (S.view === "voice") {
     const ch = channelById(S.stageVoiceId);
     $("#headerIcon").innerHTML = icon("speaker", 22);
     $("#pinsBtn").hidden = true;
     $("#headerTitle").textContent = ch ? ch.name : "";
-    $("#headerTopic").textContent = "";
+    $("#headerTopic").textContent = ch?.access ? "Ограниченный доступ" : "";
   } else {
     const ch = channelById(S.textId);
     $("#headerIcon").innerHTML = ch && ch.kind === "dm" ? '<span class="dm-at">@</span>' : icon("hash", 22);
-    $("#pinsBtn").hidden = false;
+    $("#pinsBtn").hidden = !validText;
     $("#headerTitle").textContent = ch ? ch.name : "";
-    $("#headerTopic").textContent = "";
+    $("#headerTopic").textContent = ch?.access ? "Ограниченный доступ" : "";
   }
 }
 
@@ -1253,7 +1328,7 @@ function messageEl(m, prev) {
         "div.msg-header",
         null,
         h("span.msg-author", { style: { color: avatarColorText(m.author) }, onclick: (e) => userMenuByNick(e, m.author) }, m.author),
-        m.author === S.bot ? h("span.bot-tag", null, "БОТ") : null,
+        m.source === "gitlab" ? h("span.bot-tag", null, "ИНТЕГРАЦИЯ") : m.author === S.bot ? h("span.bot-tag", null, "БОТ") : null,
         h("span.msg-time", { title: fmtFull(m.createdAt) }, fmtStamp(m.createdAt)),
         m.pinned ? h("span.msg-pin", { title: `Закрепил(а) ${m.pinned.by}`, html: icon("pin", 13) }) : null
       )
@@ -1271,6 +1346,7 @@ function messageEl(m, prev) {
   }
 
   if (m.poll) el.append(pollEl(m));
+  if (m.voiceInvite) el.append(voiceInviteCard(m));
   if (m.attachments && m.attachments.length) el.append(attachmentsEl(m.attachments));
   if (m.embeds && m.embeds.length && S.editingId !== m.id) el.append(embedsEl(m.embeds));
 
@@ -1448,6 +1524,7 @@ function compactMsgEl(m, { onJump, extra } = {}) {
   const body = h("div.cmsg-body");
   if (m.text) body.append(h("div.cmsg-text", { html: renderMarkdown(m.text, { nicknames: knownNicks(), me: S.me.nickname }) }));
   if (m.poll) body.append(h("div.cmsg-text.muted", null, "📊 " + m.poll.question));
+  if (m.voiceInvite) body.append(voiceInviteCard(m));
   if (m.attachments && m.attachments.length) body.append(h("div.cmsg-text.muted", null, "📎 " + m.attachments.map((a) => a.name).join(", ")));
   return h(
     "div.cmsg" + (onJump ? ".jumpable" : ""),
@@ -1589,6 +1666,79 @@ function avatarColorText(nick) {
   return avatarColor(nick);
 }
 
+function channelLock() {
+  return h("span.channel-lock", { html: icon("lock", 14), title: "Ограниченный доступ", "aria-label": "Ограниченный доступ" });
+}
+
+function voiceInviteCard(m) {
+  const ch = channelById(m.voiceInvite);
+  const joined = myVoiceChannel() === m.voiceInvite;
+  return h("div.voice-invite-card", null,
+    h("span.voice-invite-icon", { html: icon("speaker", 22) }),
+    h("div.voice-invite-info", null,
+      h("strong", null, ch ? ch.name : "Голосовой канал недоступен"),
+      h("span.muted.small", null, "Приглашение в голосовой канал")
+    ),
+    ch ? h("button.btn.btn-primary.btn-sm", { type: "button", disabled: joined, onclick: () => joinVoice(ch.id) }, joined ? "Вы в канале" : "Подключиться") : null
+  );
+}
+
+function attachmentURL(a, download = false) {
+  const params = new URLSearchParams();
+  if (S.mediaToken) params.set("media", S.mediaToken);
+  if (download) {
+    params.set("download", "1");
+    params.set("name", a.name);
+  }
+  return params.size ? `${a.url}?${params}` : a.url;
+}
+
+function attachmentDownload(a) {
+  return h("a.icon-btn.file-preview-download", {
+    href: attachmentURL(a, true), html: icon("download", 18), title: "Скачать", "aria-label": `Скачать ${a.name}`,
+  });
+}
+
+function attachmentVideo(a) {
+  const time = h("span.file-preview-duration", { hidden: true });
+  const video = h("video.file-preview-video", { src: attachmentURL(a), preload: "metadata", playsinline: true, "aria-hidden": "true" });
+  video.muted = true;
+  video.onloadedmetadata = () => {
+    if (!Number.isFinite(video.duration)) return;
+    const seconds = Math.floor(video.duration);
+    time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    time.hidden = false;
+    if (!video.controls) video.currentTime = Math.min(video.duration / 2, 0.15);
+  };
+  const cover = h("button.file-preview-cover", {
+    type: "button", "aria-label": `Воспроизвести ${a.name}`,
+    onclick: () => {
+      video.controls = true;
+      video.muted = false;
+      video.removeAttribute("aria-hidden");
+      if (video.readyState) video.currentTime = 0;
+      cover.replaceWith(video);
+      video.play().catch(() => {});
+    },
+  }, video, h("span.file-preview-play", { html: icon("play", 54) }), time);
+  return h("div.file-preview", null, cover,
+    h("div.file-preview-meta", null, h("span.file-preview-name", null, a.name, h("small", null, fmtSize(a.size || 0))), attachmentDownload(a))
+  );
+}
+
+async function previewTextFile(a) {
+  const content = h("pre.attachment-text-preview", { role: "status" }, "Загрузка…");
+  modal({ title: a.name, body: [content, h("a.btn", { href: attachmentURL(a, true) }, "Скачать файл")], okText: "Закрыть", cancelText: null });
+  try {
+    const res = await fetch(attachmentURL(a), { headers: { Range: "bytes=0-16383" } });
+    if (!res.ok) throw new Error();
+    const text = await res.text();
+    content.textContent = text + (a.size > 16384 ? "\n…" : "");
+  } catch {
+    content.textContent = "Предпросмотр недоступен.";
+  }
+}
+
 function attachmentsEl(list) {
   const box = h("div.attachments");
   for (const a of list) {
@@ -1596,22 +1746,24 @@ function attachmentsEl(list) {
     // ширину берём такую, чтобы при max-height 340px картинка не сплющилась (вертикальные скрины с телефона)
     const ratio = a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}`, width: Math.round(Math.min(420, a.width, (340 * a.width) / a.height)) + "px" } : {};
     if (mime.startsWith("image/")) {
-      const img = h("img.att-image", { src: a.url, alt: a.name, loading: "lazy", style: ratio });
-      img.onclick = () => openLightbox(a, img);
+      const src = attachmentURL(a);
+      const img = h("img.att-image", { src, alt: a.name, loading: "lazy", style: ratio });
+      img.onclick = () => openLightbox({ ...a, url: src }, img);
       img.onload = () => isAtBottom(200) && scrollToBottom();
       box.append(img);
     } else if (mime.startsWith("video/")) {
-      box.append(h("video.att-video", { src: a.url, controls: true, preload: "metadata", style: a.width ? ratio : null }));
+      box.append(attachmentVideo(a));
     } else if (mime.startsWith("audio/")) {
-      box.append(h("div.att-file", null, h("span", { html: icon("file", 28) }), h("div", { style: { flex: 1, minWidth: 0 } }, h("div.att-name", null, a.name), h("audio.att-audio", { src: a.url, controls: true, preload: "none" }))));
+      box.append(h("div.att-file", null, h("span", { html: icon("file", 28) }), h("div", { style: { flex: 1, minWidth: 0 } }, h("div.att-name", null, a.name), h("audio.att-audio", { src: attachmentURL(a), controls: true, preload: "none" })), attachmentDownload(a)));
     } else {
       box.append(
         h(
           "div.att-file",
           null,
           h("span", { html: icon("file", 28) }),
-          h("div", { style: { flex: 1, minWidth: 0 } }, h("a.att-name", { href: `${a.url}?download=1&name=${encodeURIComponent(a.name)}`, style: { display: "block" } }, a.name), h("div.att-size", null, fmtSize(a.size || 0))),
-          h("a.icon-btn", { href: `${a.url}?download=1&name=${encodeURIComponent(a.name)}`, html: icon("download", 20), title: "Скачать" })
+          h("div", { style: { flex: 1, minWidth: 0 } }, h("a.att-name", { href: attachmentURL(a, true), style: { display: "block" } }, a.name), h("div.att-size", null, fmtSize(a.size || 0))),
+          mime.startsWith("text/plain") ? h("button.btn.btn-sm", { type: "button", onclick: () => previewTextFile(a) }, "Открыть") : null,
+          attachmentDownload(a)
         )
       );
     }
@@ -1629,6 +1781,10 @@ function renderMessages({ keepOffset = false, toBottom = false } = {}) {
   const wasBottom = isAtBottom();
 
   inner.innerHTML = "";
+  if (!ch) {
+    inner.append(h("div.chat-welcome", null, h("h1", null, "Выберите канал"), h("p", null, "Откройте личные сообщения или создайте текстовый канал.")));
+    return;
+  }
   if (!st.loaded) {
     inner.append(h("div.load-more", null, "Загрузка…"));
   } else if (st.hasMore) {
@@ -1810,21 +1966,23 @@ function autosize(ta) {
 }
 
 async function submitComposer() {
+  const channelId = S.textId;
+  if (!isTextLike(channelById(channelId))) return;
+  const pending = pendingInChannel();
   const ta = $("#composerInput");
   const text = ta.value.replace(/\s+$/, "");
-  if (S.pending.some((p) => p.error)) {
+  if (pending.some((p) => p.error)) {
     toast("Уберите файлы, которые не загрузились.", "error");
     return;
   }
-  if (!text.trim() && !S.pending.length) return;
-  if (S.pending.some((p) => !p.result)) {
+  if (!text.trim() && !pending.length) return;
+  if (pending.some((p) => !p.result)) {
     toast("Дождитесь загрузки файлов…");
-    await Promise.all(S.pending.map((p) => p.promise.catch(() => {})));
-    if (S.pending.some((p) => !p.result)) return;
+    await Promise.all(pending.map((p) => p.promise.catch(() => {})));
+    if (S.textId !== channelId || pending.some((p) => !p.result || !S.pending.includes(p))) return;
   }
-  const attachments = S.pending.map((p) => ({ ...p.result, width: p.width || 0, height: p.height || 0 }));
+  const attachments = pending.map((p) => ({ ...p.result, width: p.width || 0, height: p.height || 0 }));
   const nonce = randomId(8);
-  const channelId = S.textId;
   if (!send("send", { channelId, text, replyTo: S.replyTo ? S.replyTo.id : 0, attachments, nonce })) {
     toast("Нет связи с сервером.", "error");
     return;
@@ -1845,24 +2003,27 @@ async function submitComposer() {
   ta.value = "";
   autosize(ta);
   setReply(null);
-  for (const p of S.pending) if (p.preview) URL.revokeObjectURL(p.preview);
-  S.pending = [];
+  for (const p of pending) if (p.preview) URL.revokeObjectURL(p.preview);
+  S.pending = S.pending.filter((p) => !pending.includes(p));
   renderPending();
   renderMessages({ toBottom: true });
   closeMentionPopup();
 }
 
+const pendingInChannel = () => S.pending.filter((p) => p.channelId === S.textId);
+
 function addFiles(files) {
+  if (!isTextLike(channelById(S.textId))) return;
   for (const file of files) {
     if (file.size > S.maxUploadBytes) {
       toast(`«${file.name}» больше ${fmtSize(S.maxUploadBytes)}.`, "error");
       continue;
     }
-    if (S.pending.length >= 10) {
+    if (pendingInChannel().length >= 10) {
       toast("Не больше 10 файлов за раз.", "error");
       break;
     }
-    const p = { id: randomId(6), file, name: file.name || "file", progress: 0, result: null, error: null };
+    const p = { id: randomId(6), channelId: S.textId, file, name: file.name || "file", progress: 0, result: null, error: null };
     if (file.type.startsWith("image/")) p.preview = URL.createObjectURL(file);
     p.promise = (async () => {
       if (p.preview) {
@@ -1902,6 +2063,7 @@ function upload(file, onProgress, holder) {
     holder.xhr = xhr;
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-Session", S.me.id);
+    if (holder.channelId) xhr.setRequestHeader("X-Channel", String(holder.channelId));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status === 200) {
@@ -1922,9 +2084,10 @@ function upload(file, onProgress, holder) {
 
 function renderPending() {
   const box = $("#pendingFiles");
-  box.hidden = !S.pending.length;
+  const pending = pendingInChannel();
+  box.hidden = !pending.length;
   box.innerHTML = "";
-  for (const p of S.pending) {
+  for (const p of pending) {
     box.append(
       h(
         "div.pending-file",
@@ -2031,7 +2194,7 @@ function bindComposer() {
       setReply(null);
     } else if (e.key === "ArrowUp" && !ta.value) {
       const st = chStore(S.textId);
-      const last = [...st.list].reverse().find((m) => m.author === S.me.nickname && !m.pending);
+      const last = [...st.list].reverse().find((m) => m.author === S.me.nickname && !m.pending && !m.source && !m.voiceInvite);
       if (last) {
         e.preventDefault();
         startEdit(last.id);
@@ -2528,6 +2691,9 @@ function userMenu(e, u) {
   }
   if (!isMe && u.nickname !== S.bot) {
     menu.append(menuItem("Написать сообщение", () => (closeLayer(), send("dm-open", { name: u.nickname })), { iconName: "reply" }));
+    if (myVoiceChannel()) {
+      menu.append(menuItem("Пригласить в голос через ЛС", () => (closeLayer(), send("voice-invite", { name: u.nickname })), { iconName: "speaker" }));
+    }
   }
   if (!isMe) {
     menu.append(
@@ -2608,6 +2774,7 @@ function channelMenu(e, ch) {
     "div.ctx-menu",
     null,
     menuItem("Переименовать", () => renameChannelDialog(ch), { iconName: "edit" }),
+    menuItem("Доступ к каналу", () => channelAccessDialog(ch), { iconName: "lock" }),
     menuItem("Выше", () => send("channel-move", { id: ch.id, dir: -1 }), { iconName: "up" }),
     menuItem("Ниже", () => send("channel-move", { id: ch.id, dir: 1 }), { iconName: "down" }),
     h("div.menu-sep"),
@@ -2618,7 +2785,7 @@ function channelMenu(e, ch) {
 
 function messageMenu(e, m) {
   e.preventDefault();
-  const mine = m.author === S.me.nickname;
+  const mine = m.author === S.me.nickname && !m.source;
   const el = e.currentTarget;
   el.classList.add("menu-open");
   const quick = h(
@@ -2876,13 +3043,16 @@ function modal({ title, body, okText = "Готово", cancelText = "Отмен�
 
 function createChannelDialog(kind) {
   let k = kind;
-  const name = h("input", { placeholder: k === "text" ? "новый-канал" : "Новый канал", maxlength: 50 });
-  const rowT = h("div.radio-row", { onclick: () => pick("text") }, h("span", { html: icon("hash", 22) }), h("div", null, h("b", null, "Текстовый"), h("div.muted.small", null, "Сообщения, картинки, файлы")));
-  const rowV = h("div.radio-row", { onclick: () => pick("voice") }, h("span", { html: icon("speaker", 22) }), h("div", null, h("b", null, "Голосовой"), h("div.muted.small", null, "Голос и демонстрация экрана")));
+  const name = h("input", { maxlength: 50 });
+  const rowT = h("button.radio-row.channel-kind", { type: "button", onclick: () => pick("text") }, h("span", { html: icon("hash", 22) }), h("span", null, h("b", null, "Текстовый"), h("span.muted.small", null, "Сообщения и файлы")));
+  const rowV = h("button.radio-row.channel-kind", { type: "button", onclick: () => pick("voice") }, h("span", { html: icon("speaker", 22) }), h("span", null, h("b", null, "Голосовой"), h("span.muted.small", null, "Голос и демонстрация экрана")));
   const pick = (x) => {
     k = x;
+    name.placeholder = k === "text" ? "новый-канал" : "Новый канал";
     rowT.classList.toggle("sel", x === "text");
     rowV.classList.toggle("sel", x === "voice");
+    rowT.setAttribute("aria-pressed", String(x === "text"));
+    rowV.setAttribute("aria-pressed", String(x === "voice"));
   };
   pick(k);
   modal({
@@ -2893,6 +3063,38 @@ function createChannelDialog(kind) {
       if (!name.value.trim()) return false;
       send("channel-create", { kind: k, name: name.value });
     },
+  });
+}
+
+function channelAccessDialog(ch) {
+  const restricted = h("input", { type: "checkbox", checked: !!ch.access });
+  const selectedRoles = ch.access?.roles || [];
+  const selectedMembers = ch.access?.members || [];
+  const labels = new Map((S.members || []).map(({ nickname }) => [nickname.toLowerCase(), nickname]));
+  labels.set(S.me.nickname.toLowerCase(), S.me.nickname);
+  for (const key of selectedMembers) if (!labels.has(key)) labels.set(key, key);
+  const choices = (title, items, selected) => {
+    const fields = items.map(([value, name]) => {
+      const input = h("input", { type: "checkbox", checked: selected.includes(value), value });
+      return h("label.channel-access-check", null, input, h("span", null, name));
+    });
+    return h("fieldset.channel-access-options", null, h("legend", null, title),
+      fields.length ? h("div.channel-access-list", null, fields) : h("p.muted.small", null, "Список пока пуст."));
+  };
+  const roles = choices("Роли", (S.roles || []).map(({ id, name }) => [id, name]), selectedRoles);
+  const members = choices("Участники", Array.from(labels).sort((a, b) => a[1].localeCompare(b[1], "ru")), selectedMembers);
+  const options = h("div.channel-access-grid", { hidden: !restricted.checked }, roles, members);
+  restricted.onchange = () => { options.hidden = !restricted.checked; };
+  modal({
+    title: `Доступ к каналу «${ch.name}»`,
+    body: [h("label.channel-access-check.channel-access-switch", null, restricted, h("strong", null, "Ограничить доступ")),
+      h("p.muted.small", null, "Закрытый канал видят администраторы, выбранные участники и пользователи выбранных ролей."), options],
+    okText: "Сохранить",
+    onOk: () => send("channel-access", {
+      id: ch.id, value: restricted.checked,
+      roleIds: $$("input:checked", roles).map((el) => Number(el.value)),
+      keys: $$("input:checked", members).map((el) => el.value),
+    }),
   });
 }
 
@@ -3719,7 +3921,10 @@ function adminTabs() {
       },
     ]);
   if (can("admin")) tabs.push(["adm-roles", "Роли и права", "Цвет роли, её место в списке участников и что она разрешает.", settingsRoles]);
+  if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "Задайте пароль для существующего ника или сбросьте забытый пароль.", settingsAccounts]);
   if (can("channels")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
+  if (can("admin")) tabs.push(["adm-files", "Файлы", "Лимит размера одного вложения действует для всех участников.", settingsFiles]);
+  if (can("admin")) tabs.push(["adm-gitlab", "GitLab", "Уведомления проекта в выбранном текстовом канале.", settingsGitLab]);
   if (can("admin")) tabs.push(["adm-ai", "ИИ", "", settingsAI]);
   if (can("admin")) tabs.push(["adm-backup", "Резервные копии", "", settingsBackup]);
   return tabs;
@@ -3764,6 +3969,7 @@ function settingsChannels(c) {
         null,
         h("span", { html: icon(ch.kind === "text" ? "hash" : "speaker", 18) }),
         h("span.name", null, ch.name),
+        h("button.icon-btn", { html: icon("lock", 18), title: "Доступ к каналу", "aria-label": `Доступ к каналу ${ch.name}`, onclick: () => channelAccessDialog(ch) }),
         h("button.icon-btn", { html: icon("up", 18), title: "Выше", onclick: () => send("channel-move", { id: ch.id, dir: -1 }) }),
         h("button.icon-btn", { html: icon("down", 18), title: "Ниже", onclick: () => send("channel-move", { id: ch.id, dir: 1 }) }),
         h("button.icon-btn", { html: icon("edit", 18), title: "Переименовать", onclick: () => renameChannelDialog(ch) }),
@@ -3780,6 +3986,63 @@ function settingsChannels(c) {
       h("button.btn", { onclick: () => createChannelDialog("voice") }, "+ Голосовой канал")
     )
   );
+}
+
+function settingsFiles(c) {
+  const limit = h("input", { type: "number", min: 1, max: 1024, step: 1, value: S.maxUploadBytes / 1048576, required: true });
+  const save = h("form.feature-settings-form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      send("upload-limit-set", { option: limit.valueAsNumber });
+    },
+  }, h("label.field", null, h("span", null, "Лимит на файл, МБ"), limit), h("button.btn.btn-primary", { type: "submit" }, "Сохранить"));
+  c.append(save);
+}
+
+function settingsAccounts(c) {
+  const nick = h("input", { maxlength: 32, autocomplete: "off", required: true, list: "accountMembers" });
+  const pw = h("input", { type: "password", minlength: 10, maxlength: 256, autocomplete: "new-password", required: true });
+  c.append(h("form.feature-account-form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      send("account-password-set", { name: nick.value, accountPassword: pw.value });
+      pw.value = "";
+    },
+  }, h("label.field", null, h("span", null, "Ник участника"), nick),
+    h("datalist#accountMembers", null, (S.members || []).map((m) => h("option", { value: m.nickname }))),
+    h("label.field", null, h("span", null, "Новый пароль"), pw), h("button.btn.btn-primary", { type: "submit" }, "Задать пароль")));
+}
+
+function settingsGitLab(c) {
+  if (!S.gitlab) {
+    if (!S.gitlabRequested) S.gitlabRequested = send("gitlab-settings");
+    c.append(h("p.muted", { role: "status" }, "Загрузка настроек…"));
+    return;
+  }
+  const config = S.gitlab;
+  const options = [["0", "Выключено"], ...textChannels().map(({ id, name }) => [String(id), `# ${name}`])];
+  const channel = select(options, String(config.channelId), () => {});
+  c.append(h("form.feature-settings-form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      send("gitlab-save", { channelId: Number(channel.value) });
+    },
+  }, h("label.field", null, h("span", null, "Канал уведомлений"), channel), h("button.btn.btn-primary", { type: "submit" }, "Сохранить")));
+  if (!config.channelId || !config.token || !channelById(config.channelId)) return;
+  const copyField = (label, value, secret = false) => h("div.feature-copy-field", null,
+    h("label.field", null, h("span", null, label), h("input", { type: secret ? "password" : "text", value, readonly: true })),
+    h("button.btn", { type: "button", onclick: () => copyText(value, "Скопировано.") }, "Копировать"));
+  c.append(h("div.gitlab-hook-settings", null,
+    copyField("URL вебхука", `${location.origin}/api/integrations/gitlab`),
+    copyField("Secret token", config.token, true),
+    h("p.muted.small", null, "В GitLab откройте Settings → Webhooks. Включите события Push, Merge request, Pipeline и Issues."),
+    h("button.btn", { type: "button", onclick: () => modal({
+      title: "Обновить секрет GitLab?",
+      body: h("p", null, "Скопируйте новый токен в GitLab, чтобы уведомления продолжали приходить."),
+      okText: "Обновить",
+      onOk: () => send("gitlab-save", { channelId: config.channelId, value: true }),
+    }) }, "Обновить секрет")
+  ));
 }
 
 function settingsOnline(c) {
@@ -4506,12 +4769,22 @@ function desktopAppDialog() {
 function logout() {
   lsSet("z228.voice", 0);
   closeSettings();
+  send("account-logout");
   disconnect();
+  clearAccountSession();
   S.nick = "";
   lsSet("z228.nick", "");
   lsSet("z228.adminToken", "");
   S.adminToken = "";
   showLogin();
+}
+
+function clearAccountSession() {
+  S.accountToken = "";
+  S.accountPassword = "";
+  S.gitlabSession = false;
+  lsSet("z228.accountToken", "");
+  lsSet("z228.gitlabSession", false);
 }
 
 function applyTheme() {
@@ -4529,23 +4802,53 @@ function showLogin(error, needPassword) {
   $("#login").hidden = false;
   banner(null);
   $("#loginNick").value = S.nick || "";
-  $("#loginTitle").textContent = S.nick ? "С возвращением!" : "Добро пожаловать!";
-  $("#loginSubtitle").textContent = S.nick ? "Рады видеть тебя снова." : "Придумай ник, чтобы войти.";
+  renderLoginMode();
   if (needPassword || S.password) $("#loginPasswordField").hidden = false;
   $("#loginPassword").value = S.password || "";
   const err = $("#loginError");
   err.hidden = !error;
   err.textContent = error || "";
-  $("#loginHint").textContent = window.isSecureContext ? "" : "⚠ Страница открыта по HTTP — микрофон будет недоступен. Используйте https://";
+  $("#loginHint").textContent = window.isSecureContext ? "" : "Для входа и голоса откройте сервер по HTTPS.";
   $("#loginApp").hidden = isDesktop;
   setTimeout(() => (needPassword ? $("#loginPassword") : $("#loginNick")).focus());
 }
 
+let gitLabAvailable = false;
+function renderLoginMode() {
+  const oauth = S.gitlabSession;
+  $("#loginNickField").hidden = $("#loginNick").disabled = oauth;
+  $("#loginAccountField").hidden = $("#loginAccountPassword").disabled = oauth;
+  $("#loginGitLab").hidden = !window.isSecureContext || !gitLabAvailable || oauth;
+  $("#loginTitle").textContent = oauth ? "Подключение через GitLab" : S.creatingAccount ? "Создать аккаунт" : "Вход в z228";
+  $("#loginSubtitle").textContent = oauth ? "Введите ключ доступа, если его требует сервер." : S.creatingAccount ? "Выберите ник и пароль от 10 символов." : "Войдите в свой аккаунт.";
+  $("#loginBtn").textContent = S.creatingAccount && !oauth ? "Создать аккаунт" : "Войти";
+  $("#loginMode").textContent = oauth ? "Войти с паролем" : S.creatingAccount ? "Уже есть аккаунт? Войти" : "Создать аккаунт";
+  $("#loginAccountPassword").autocomplete = S.creatingAccount ? "new-password" : "current-password";
+}
+$("#loginMode").onclick = () => {
+  if (S.gitlabSession) clearAccountSession();
+  else S.creatingAccount = !S.creatingAccount;
+  $("#loginError").hidden = true;
+  renderLoginMode();
+  $("#loginNick").focus();
+};
+$("#loginGitLab").onclick = () => lsSet("z228.password", $("#loginPassword").value);
+fetch("/api/auth/info").then((res) => res.json()).then((info) => {
+  gitLabAvailable = !!info.gitlab;
+  renderLoginMode();
+}).catch(() => {});
+
 $("#loginForm").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (!window.isSecureContext) return;
   const nick = $("#loginNick").value.trim();
-  if (!nick) return;
-  S.nick = nick;
+  if (!S.gitlabSession) {
+    if (!nick) return;
+    if (S.nick.toLowerCase() !== nick.toLowerCase()) S.adminToken = "";
+    S.nick = nick;
+    S.accountToken = "";
+    S.accountPassword = $("#loginAccountPassword").value;
+  }
   S.password = $("#loginPassword").value;
   $("#loginError").hidden = true;
   $("#loginBtn").disabled = true;
@@ -4842,13 +5145,25 @@ function readInviteFromUrl() {
   return true;
 }
 readInviteFromUrl();
+const oauthQuery = new URLSearchParams(location.search);
+const gitLabLoginError = oauthQuery.get("loginError") === "gitlab";
+if (oauthQuery.get("login") === "gitlab") {
+  S.gitlabSession = true;
+  S.accountToken = "";
+  S.adminToken = "";
+}
+if (oauthQuery.has("login") || oauthQuery.has("loginError")) {
+  oauthQuery.delete("login");
+  oauthQuery.delete("loginError");
+  history.replaceState(null, "", location.pathname + (oauthQuery.size ? `?${oauthQuery}` : ""));
+}
 // ссылку вставили в уже открытую вкладку — страница не перезагружается, меняется только #
 window.addEventListener("hashchange", () => {
   if (!readInviteFromUrl() || S.ready) return;
   $("#loginPasswordField").hidden = false;
   $("#loginPassword").value = S.password;
   $("#loginError").hidden = true;
-  if (S.nick) {
+  if (S.accountToken || S.gitlabSession || S.accountPassword) {
     disconnect();
     connect();
   }
@@ -4868,8 +5183,8 @@ $("#loginApp").onclick = (e) => {
 bindUi();
 applyTheme();
 initDesktop({ S, voice, toggleMute, toggleDeafen, sfx, saveSettings, toast });
-if (S.nick) {
+if (!gitLabLoginError && (S.accountToken && S.nick || S.gitlabSession)) {
   connect();
 } else {
-  showLogin();
+  showLogin(gitLabLoginError ? "Не удалось войти через GitLab. Попробуйте ещё раз." : "");
 }

@@ -121,6 +121,10 @@ func main() {
 		DataDir:        cfg.DataDir,
 		MaxUploadBytes: int64(cfg.MaxUploadMB) << 20,
 		HTTPSPort:      cfg.HTTPSPort,
+		GitLabOAuth: app.GitLabOAuthOptions{
+			BaseURL: cfg.GitLabOAuthURL, ClientID: cfg.GitLabOAuthClientID,
+			ClientSecret: cfg.GitLabOAuthClientSecret, RedirectURI: cfg.GitLabOAuthRedirectURI,
+		},
 	})
 
 	app.StartBackups(st, filepath.Join(cfg.DataDir, "backups"), 7)
@@ -128,6 +132,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", hub.ServeWS)
 	mux.HandleFunc("/api/upload", hub.HandleUpload)
+	mux.HandleFunc("/api/integrations/gitlab", hub.HandleGitLab)
+	mux.HandleFunc("/api/auth/info", hub.AuthInfo)
+	mux.HandleFunc("/auth/gitlab/start", hub.GitLabOAuthStart)
+	mux.HandleFunc("/auth/gitlab/callback", hub.GitLabOAuthCallback)
 	mux.HandleFunc("/api/backup", hub.HandleBackup)
 	mux.HandleFunc("/api/info", func(w http.ResponseWriter, r *http.Request) {
 		// без авторизации: по этому ответу десктоп-приложение узнаёт, что по адресу именно z228

@@ -15,11 +15,15 @@ type Config struct {
 	WebDir     string // если задан — статика берётся с диска (для разработки)
 
 	// Сервер
-	ServerName     string
-	ServerSlogan   string // подпись под названием сервера
-	ServerPassword string // пароль для входа на сервер (пусто — вход открыт)
-	AdminPassword  string // пусто — сгенерируется и сохранится в БД
-	MaxUploadMB    int
+	ServerName              string
+	ServerSlogan            string // подпись под названием сервера
+	ServerPassword          string // пароль для входа на сервер (пусто — вход открыт)
+	AdminPassword           string // пусто — сгенерируется и сохранится в БД
+	MaxUploadMB             int
+	GitLabOAuthURL          string
+	GitLabOAuthClientID     string
+	GitLabOAuthClientSecret string
+	GitLabOAuthRedirectURI  string
 
 	// TLS
 	TLSDomain    string // Let's Encrypt (autocert)
@@ -43,11 +47,15 @@ func Load() Config {
 		DataDir:    envString("DATA_DIR", "data"),
 		WebDir:     envString("WEB_DIR", ""),
 
-		ServerName:     envString("SERVER_NAME", "ZALUPA228"),
-		ServerSlogan:   envString("SERVER_SLOGAN", "кто не с нами - сосите хуй"),
-		ServerPassword: envString("SERVER_PASSWORD", ""),
-		AdminPassword:  envString("ADMIN_PASSWORD", envString("ADMIN_PANEL_PASSWORD", "")),
-		MaxUploadMB:    envInt("MAX_UPLOAD_MB", 25),
+		ServerName:              envString("SERVER_NAME", "ZALUPA228"),
+		ServerSlogan:            envString("SERVER_SLOGAN", "кто не с нами - сосите хуй"),
+		ServerPassword:          envString("SERVER_PASSWORD", ""),
+		AdminPassword:           envString("ADMIN_PASSWORD", envString("ADMIN_PANEL_PASSWORD", "")),
+		MaxUploadMB:             envInt("MAX_UPLOAD_MB", 25),
+		GitLabOAuthURL:          envString("GITLAB_OAUTH_URL", "https://gitlab.com"),
+		GitLabOAuthClientID:     envString("GITLAB_OAUTH_CLIENT_ID", ""),
+		GitLabOAuthClientSecret: envString("GITLAB_OAUTH_CLIENT_SECRET", ""),
+		GitLabOAuthRedirectURI:  envString("GITLAB_OAUTH_REDIRECT_URI", ""),
 
 		TLSDomain:    envString("TLS_DOMAIN", ""),
 		TLSEmail:     envString("TLS_EMAIL", ""),

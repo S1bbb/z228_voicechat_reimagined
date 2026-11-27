@@ -245,4 +245,5 @@ func (h *Hub) handleRoles(s *session, m *inMsg) {
 		return
 	}
 	h.broadcast("roles", map[string]any{"roles": roles, "userRoles": userRoles}, nil)
+	h.broadcastChannels()
 }

@@ -21,10 +21,11 @@ var (
 )
 
 type Channel struct {
-	ID       int64  `json:"id"`
-	Kind     string `json:"kind"` // "text" | "voice"
-	Name     string `json:"name"`
-	Position int    `json:"position"`
+	ID       int64         `json:"id"`
+	Kind     string        `json:"kind"` // "text" | "voice"
+	Name     string        `json:"name"`
+	Position int           `json:"position"`
+	Access   *ChannelRules `json:"access,omitempty"`
 }
 
 type Attachment struct {
@@ -55,6 +56,8 @@ type Message struct {
 	Pinned      *Pin                `json:"pinned,omitempty"`
 	Embeds      []Embed             `json:"embeds,omitempty"`
 	Poll        *Poll               `json:"poll,omitempty"`
+	VoiceInvite int64               `json:"voiceInvite,omitempty"`
+	Source      string              `json:"source,omitempty"`
 }
 
 type Store struct {
@@ -390,15 +393,15 @@ func (s *Store) SetAvatar(ctx context.Context, nick, url string) error {
 
 func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 	// личные каналы (kind='dm') в общий список не попадают
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, name, position FROM channels WHERE kind IN ('text','voice') ORDER BY kind DESC, position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, name, position, access FROM channels WHERE kind IN ('text','voice') ORDER BY kind DESC, position, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Channel{}
 	for rows.Next() {
-		var c Channel
-		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.Position); err != nil {
+		c, err := scanChannel(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -407,9 +410,7 @@ func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 }
 
 func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
-	var c Channel
-	err := s.db.QueryRowContext(ctx, `SELECT id, kind, name, position FROM channels WHERE id=?`, id).
-		Scan(&c.ID, &c.Kind, &c.Name, &c.Position)
+	c, err := scanChannel(s.db.QueryRowContext(ctx, `SELECT id, kind, name, position, access FROM channels WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -417,15 +418,13 @@ func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
 }
 
 func (s *Store) CreateChannel(ctx context.Context, kind, name string) (Channel, error) {
-	var pos int
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(position),0)+1 FROM channels WHERE kind=?`, kind).Scan(&pos)
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO channels(kind,name,position,created_at) VALUES(?,?,?,?)`, kind, name, pos, nowMs())
+		`INSERT INTO channels(kind,name,position,created_at) SELECT ?,?,COALESCE(MAX(position),0)+1,? FROM channels WHERE kind=?`, kind, name, nowMs(), kind)
 	if err != nil {
 		return Channel{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Channel{ID: id, Kind: kind, Name: name, Position: pos}, nil
+	return s.Channel(ctx, id)
 }
 
 func (s *Store) RenameChannel(ctx context.Context, id int64, name string) error {
@@ -493,9 +492,9 @@ func (s *Store) MoveChannel(ctx context.Context, id int64, dir int) error {
 
 const msgSelect = `
 SELECT m.id, m.channel_id, m.author, m.text, m.attachments, m.created_at, m.edited_at,
-       r.id, r.author, r.text, m.pinned_at, m.pinned_by, m.embeds, m.poll
+       r.id, r.author, r.text, m.pinned_at, m.pinned_by, m.embeds, m.poll, m.voice_invite, m.source
 FROM messages m
-LEFT JOIN messages r ON r.id = m.reply_to
+LEFT JOIN messages r ON r.id = m.reply_to AND r.channel_id = m.channel_id
 `
 
 func scanMessage(sc interface{ Scan(...any) error }) (Message, error) {
@@ -507,7 +506,7 @@ func scanMessage(sc interface{ Scan(...any) error }) (Message, error) {
 	var pinnedAt sql.NullInt64
 	var pinnedBy, embeds, poll string
 	if err := sc.Scan(&m.ID, &m.ChannelID, &m.Author, &m.Text, &att, &m.CreatedAt, &edited, &rID, &rAuthor, &rText,
-		&pinnedAt, &pinnedBy, &embeds, &poll); err != nil {
+		&pinnedAt, &pinnedBy, &embeds, &poll, &m.VoiceInvite, &m.Source); err != nil {
 		return m, err
 	}
 	if pinnedAt.Valid {

@@ -305,7 +305,7 @@ func clipText(s string, n int) string {
 var embedSem = make(chan struct{}, 4)
 
 // fetchEmbeds собирает превью для сообщения и рассылает обновление.
-func (h *Hub) fetchEmbeds(msg store.Message, dmMembers []string) {
+func (h *Hub) fetchEmbeds(msg store.Message) {
 	links := extractLinks(msg.Text)
 	if len(links) == 0 {
 		return
@@ -330,7 +330,7 @@ func (h *Hub) fetchEmbeds(msg store.Message, dmMembers []string) {
 			return
 		}
 		if ok {
-			h.broadcastIn(dmMembers, "message-update", map[string]any{"message": out}, nil)
+			h.broadcastIn(out.ChannelID, "message-update", map[string]any{"message": out}, nil)
 		}
 	}()
 }

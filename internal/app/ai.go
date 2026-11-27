@@ -90,7 +90,7 @@ func (h *Hub) aiConfig(ctx context.Context) (key string, enabled bool) {
 }
 
 // maybeAI вызывается после каждого нового сообщения.
-func (h *Hub) maybeAI(s *session, msg store.Message, dmMembers []string) {
+func (h *Hub) maybeAI(s *session, msg store.Message) {
 	if !isAICall(msg.Text) {
 		return
 	}
@@ -120,7 +120,7 @@ func (h *Hub) maybeAI(s *session, msg store.Message, dmMembers []string) {
 	}
 	go func() {
 		defer func() { <-h.ai.sem }()
-		h.aiReply(key, msg, dmMembers)
+		h.aiReply(key, msg)
 	}()
 }
 
@@ -129,7 +129,7 @@ type chatMsg struct {
 	Content any    `json:"content"` // строка или части (текст + картинки) для модели со зрением
 }
 
-func (h *Hub) aiReply(key string, q store.Message, dmMembers []string) {
+func (h *Hub) aiReply(key string, q store.Message) {
 	ctx, cancel := context.WithTimeout(context.Background(), aiTimeout)
 	defer cancel()
 
@@ -139,7 +139,7 @@ func (h *Hub) aiReply(key string, q store.Message, dmMembers []string) {
 		t := time.NewTicker(4 * time.Second)
 		defer t.Stop()
 		for {
-			h.broadcastIn(dmMembers, "typing", map[string]any{"channelId": q.ChannelID, "userId": "ai", "nickname": botNick}, nil)
+			h.broadcastIn(q.ChannelID, "typing", map[string]any{"channelId": q.ChannelID, "userId": "ai", "nickname": botNick}, nil)
 			select {
 			case <-stop:
 				return
@@ -199,7 +199,7 @@ func (h *Hub) aiReply(key string, q store.Message, dmMembers []string) {
 		log.Printf("ИИ: сохранить ответ: %v", err)
 		return
 	}
-	h.broadcastIn(dmMembers, "message", map[string]any{"message": out, "from": "ai"}, nil)
+	h.broadcastIn(out.ChannelID, "message", map[string]any{"message": out, "from": "ai"}, nil)
 }
 
 // aiText — текст сообщения для модели: без /ai, с пометкой вложений, обрезанный до limit символов.
