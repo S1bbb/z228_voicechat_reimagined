@@ -1241,7 +1241,7 @@ function messageEl(m, prev) {
           { onclick: () => jumpTo(m.replyTo.id) },
           avatar(m.replyTo.author, 16),
           h("b", null, "@" + m.replyTo.author),
-          h("span", { html: m.replyTo.text ? renderMarkdown(m.replyTo.text.split("\n")[0]) : "<i>вложение</i>" })
+          h("span", { html: m.replyTo.text ? renderMarkdown(m.replyTo.text.split("\n")[0], { copyCode: false }) : "<i>вложение</i>" })
         )
       );
     }
@@ -1453,7 +1453,7 @@ function compactMsgEl(m, { onJump, extra } = {}) {
     "div.cmsg" + (onJump ? ".jumpable" : ""),
     {
       // клик по карточке — перейти к сообщению (но не по ссылкам и кнопкам внутри)
-      onclick: (e) => onJump && !e.target.closest("a, button") && onJump(),
+      onclick: (e) => onJump && !e.target.closest("a, button, .md-spoiler") && onJump(),
       title: onJump ? "Перейти к сообщению" : null,
     },
     avatar(m.author, 32),
@@ -2108,12 +2108,6 @@ function bindComposer() {
       if (first) requestHistory(S.textId, first.id);
     }
     if (isAtBottom(20) && !document.hidden) markRead(S.textId);
-  });
-
-  // спойлеры
-  $("#messages").addEventListener("click", (e) => {
-    const sp = e.target.closest(".md-spoiler");
-    if (sp) sp.classList.add("shown");
   });
 }
 
@@ -4109,12 +4103,21 @@ async function copyText(text, msg = "Ссылка скопирована — о�
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    const ta = h("textarea", { style: { position: "fixed", opacity: 0 } });
+    const focused = document.activeElement;
+    const ta = h("textarea", { readonly: true, style: { position: "fixed", opacity: 0 } });
     ta.value = text;
     document.body.append(ta);
-    ta.select();
-    document.execCommand("copy");
-    ta.remove();
+    let copied = false;
+    try {
+      ta.select();
+      copied = document.execCommand("copy");
+    } catch {
+      // Браузер может заблокировать и резервный способ.
+    } finally {
+      ta.remove();
+      focused?.focus({ preventScroll: true });
+    }
+    if (!copied) return toast("Не удалось скопировать текст.", "error");
   }
   toast(msg, "ok");
 }
@@ -4720,6 +4723,9 @@ function bindUi() {
   };
 
   document.addEventListener("click", (e) => {
+    const code = e.target.closest(".md-copy")?.nextElementSibling?.firstElementChild;
+    if (code) copyText(code.textContent, "Код скопирован.");
+    e.target.closest(".md-spoiler")?.classList.add("shown");
     if (!e.target.closest(".popover") && !(layerAnchor && layerAnchor.contains(e.target))) closeLayer();
     if (!e.target.closest("#serverMenu")) $("#serverMenu").hidden = true;
   });

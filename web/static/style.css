@@ -966,6 +966,45 @@ a:hover {
   overflow-x: auto;
   white-space: pre;
 }
+.md-block {
+  margin: 6px 0;
+  max-width: 90%;
+  border: 1px solid var(--bg-tertiary);
+  border-radius: 4px;
+  background: var(--code-bg);
+}
+.md-block .md-pre {
+  max-width: none;
+  margin: 0;
+  padding-top: 4px;
+  border: 0;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.md-copy {
+  display: block;
+  margin: 3px 4px 0 auto;
+  padding: 2px 6px;
+  min-height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-normal);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+.md-copy:hover {
+  background: var(--bg-modifier-hover);
+}
+.md-copy:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.md-spoiler:not(.shown) .md-copy {
+  visibility: hidden;
+}
 .md-quote {
   display: inline-block;
   border-left: 4px solid var(--interactive-normal);

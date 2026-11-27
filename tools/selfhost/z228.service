@@ -1,0 +1,16 @@
+[Unit]
+Description=z228 voice chat (ZALUPA228 Desktop)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=z228
+EnvironmentFile=/etc/z228-selfhost.env
+Environment=PORT=0
+ExecStart=/usr/local/bin/z228 -data /var/lib/z228
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

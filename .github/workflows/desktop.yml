@@ -21,6 +21,10 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
@@ -46,6 +50,9 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
+      - name: Тесты SSH-установки
+        run: go test ./tools/selfhost
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,6 +65,8 @@ jobs:
           releaseBody: |
             Установщик для Windows 10/11 — файл `ZALUPA228_…_x64-setup.exe`.
             Уже установленное приложение обновится само (спросит перед установкой).
+
+            Чтобы установить z228 на свой VPS, откройте «Установить свой сервер» на экране подключения.
 
             Windows может показать «Windows защитила ваш компьютер»: нажмите «Подробнее» → «Выполнить в любом случае».
           releaseDraft: false

@@ -8,6 +8,7 @@
     "allow-connect-status",
     "allow-connect-submit",
     "allow-connect-retry",
-    "allow-connect-quit"
+    "allow-connect-quit",
+    "allow-connect-selfhost"
   ]
 }

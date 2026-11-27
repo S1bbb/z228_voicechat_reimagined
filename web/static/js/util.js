@@ -139,11 +139,15 @@ export function fmtSize(n) {
  * ~~зачёркнутый~~, ||спойлер||, > цитаты, ссылки и @упоминания.
  * На вход — сырой текст, на выход — безопасный HTML.
  */
-export function renderMarkdown(text, { nicknames = [], me = "" } = {}) {
+export function renderMarkdown(text, { nicknames = [], me = "", copyCode = true } = {}) {
   const blocks = [];
   // 1) вырезаем блоки кода, чтобы внутри них ничего не форматировать
-  let src = String(text).replace(/```(?:([\w+-]{1,20})\n)?([\s\S]*?)```/g, (_, lang, code) => {
-    blocks.push(`<pre class="md-pre"><code>${escapeHtml(code.replace(/^\n+|\n+$/g, ""))}</code></pre>`);
+  let src = String(text).replace(/```(?:([\w+-]{1,20})\r?\n)?([\s\S]*?)```/g, (_, lang, code) => {
+    if (!lang) code = code.replace(/^\r?\n/, "");
+    const pre = `<pre class="md-pre"><code>${escapeHtml(code.replace(/\r?\n$/, ""))}</code></pre>`;
+    blocks.push(copyCode
+      ? `<div class="md-block"><button type="button" class="md-copy" aria-label="Копировать код">Копировать</button>${pre}</div>`
+      : pre);
     return `\u0000B${blocks.length - 1}\u0000`;
   });
   const inlines = [];

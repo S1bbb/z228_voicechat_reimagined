@@ -72,7 +72,8 @@
         color: var(--muted);
       }
       textarea,
-      input {
+      input,
+      select {
         width: 100%;
         background: var(--input);
         color: var(--text);
@@ -85,7 +86,8 @@
         outline: none;
       }
       textarea:focus,
-      input:focus {
+      input:focus,
+      select:focus {
         border-color: var(--brand);
       }
       button {
@@ -113,6 +115,33 @@
       .row > button.primary {
         flex: 1;
       }
+      .setup .head img {
+        width: 48px;
+        height: 48px;
+        border-radius: 13px;
+      }
+      .setup-fields {
+        display: grid;
+        gap: 10px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        min-width: 0;
+      }
+      .ssh-address {
+        display: grid;
+        grid-template-columns: 1fr 94px;
+        gap: 8px;
+      }
+      #sshFingerprint {
+        display: block;
+        margin-top: 6px;
+        color: var(--text);
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+      #installForm .row { margin-top: 14px; }
+      #showSetup { align-self: stretch; }
       .error {
         padding: 10px 12px;
         border-radius: 6px;
@@ -170,7 +199,7 @@
         <p class="muted" id="subtitle">Вставьте строку-приглашение от администратора сервера.</p>
       </div>
 
-      <div class="error" id="error" hidden></div>
+      <div class="error" id="error" role="alert" hidden></div>
       <div class="row" id="retryRow" hidden>
         <button class="primary" id="retry">Повторить</button>
       </div>
@@ -197,7 +226,40 @@
           <button class="primary" type="submit" id="go">Подключиться</button>
         </div>
       </form>
-      <p class="muted">Строку для приложения админ берёт в «Настройки → Администрирование → Ссылка для десктопа».</p>
+      <p class="muted" id="inviteHelp">Строку для приложения админ берёт в «Настройки → Администрирование → Ссылка для десктопа».</p>
+      <button type="button" id="showSetup">Установить свой сервер</button>
+
+      <form id="installForm" autocomplete="off" hidden>
+        <fieldset class="setup-fields" id="sshFields">
+          <div class="ssh-address">
+            <label>Адрес VPS<input id="sshHost" placeholder="203.0.113.10" required spellcheck="false" /></label>
+            <label>SSH-порт<input id="sshPort" type="number" min="1" max="65535" value="22" required /></label>
+          </div>
+          <label>Пользователь SSH<input id="sshUser" value="root" required spellcheck="false" /></label>
+          <label>Способ входа<select id="sshMethod"><option value="password">Пароль SSH</option><option value="key">Закрытый SSH-ключ</option></select></label>
+          <label id="sshPasswordRow">Пароль SSH<input id="sshPassword" type="password" autocomplete="new-password" required /></label>
+          <label id="sshKeyRow" hidden>Закрытый SSH-ключ<textarea id="sshKey" rows="3" spellcheck="false" disabled></textarea></label>
+          <label id="sshPassphraseRow" hidden>Парольная фраза ключа, если есть<input id="sshPassphrase" type="password" autocomplete="new-password" disabled /></label>
+          <p class="muted">Подойдёт Linux с systemd (x86-64 или ARM64). Нужен root или sudo. При входе ключом нужен sudo без пароля.</p>
+          <p class="muted" id="sshTrust" hidden>Сверьте отпечаток SSH с данными вашего VPS перед установкой.<code id="sshFingerprint"></code></p>
+        </fieldset>
+        <p class="muted" id="installStatus" role="status" hidden></p>
+        <div class="row">
+          <button type="button" id="setupBack">Назад</button>
+          <button type="submit" class="primary" id="installGo">Проверить SSH</button>
+        </div>
+      </form>
+
+      <section class="setup-fields" id="installResult" hidden>
+        <p class="muted">Сохраните пароль. Он понадобится в «Настройки → Администрирование».</p>
+        <label>Пароль администратора z228<input id="newAdmin" readonly /></label>
+        <label>Строка-приглашение<textarea id="newInvite" rows="2" readonly></textarea></label>
+        <p class="muted">Для подключения откройте у провайдера TCP 3443. Для голоса и экрана откройте UDP и TCP 50000.</p>
+        <div class="row">
+          <button type="button" id="resultBack">Назад</button>
+          <button type="button" class="primary" id="openInstalled">Открыть чат</button>
+        </div>
+      </section>
       <div class="version" id="version"></div>
     </main>
     <script>
@@ -205,6 +267,8 @@
       const $ = (id) => document.getElementById(id);
       let retryTimer = 0;
       let shortcutTouched = false;
+      let setupMode = false;
+      let fingerprint = "";
 
       function showError(text, warn) {
         $("error").hidden = !text;
@@ -215,7 +279,10 @@
       window.loadStatus = async function () {
         const st = await invoke("connect_status");
         $("version").textContent = "ZALUPA228 Desktop " + st.version;
+        if (setupMode) return;
         $("quit").textContent = st.hasMain && !st.error ? "Отмена" : "Выход";
+        $("title").textContent = "Подключение к серверу";
+        $("subtitle").textContent = "Вставьте строку-приглашение от администратора сервера.";
         if (st.server) {
           $("title").textContent = st.error ? st.name || st.server : "Сменить сервер";
           $("subtitle").textContent = st.error ? st.server : "Сейчас: " + (st.name ? st.name + " · " : "") + st.server;
@@ -231,7 +298,9 @@
       };
 
       async function retry(silent) {
+        if (setupMode || $("retry").disabled) return;
         $("retry").disabled = true;
+        $("showSetup").disabled = true;
         if (!silent) $("retry").textContent = "Подключаюсь…";
         try {
           await invoke("connect_retry");
@@ -239,6 +308,7 @@
           if (!silent) showError(String(e), true);
         }
         $("retry").disabled = false;
+        $("showSetup").disabled = false;
         $("retry").textContent = "Повторить";
       }
       $("retry").onclick = () => retry(false);
@@ -257,6 +327,7 @@
       $("form").onsubmit = async (e) => {
         e.preventDefault();
         $("go").disabled = true;
+        $("showSetup").disabled = true;
         $("go").textContent = "Проверяю сервер…";
         showError("");
         try {
@@ -265,10 +336,104 @@
         } catch (err) {
           showError(String(err));
           $("go").disabled = false;
+          $("showSetup").disabled = false;
           $("go").textContent = "Подключиться";
         }
       };
       $("quit").onclick = () => invoke("connect_quit");
+
+      function setFingerprint(value) {
+        fingerprint = value;
+        $("sshTrust").hidden = !value;
+        $("sshFingerprint").textContent = value;
+        $("installGo").textContent = value ? "Доверяю ключу и устанавливаю" : "Проверить SSH";
+      }
+
+      function clearCredentials() {
+        for (const id of ["sshPassword", "sshKey", "sshPassphrase", "newAdmin", "newInvite"]) $(id).value = "";
+      }
+
+      function backToConnect() {
+        setupMode = false;
+        clearCredentials();
+        setFingerprint("");
+        $("installResult").hidden = true;
+        $("installForm").hidden = true;
+        for (const id of ["form", "inviteHelp", "showSetup"]) $(id).hidden = false;
+        document.querySelector("main").classList.remove("setup");
+        loadStatus();
+      }
+
+      $("showSetup").onclick = () => {
+        setupMode = true;
+        clearInterval(retryTimer);
+        showError("");
+        document.querySelector("main").classList.add("setup");
+        for (const id of ["form", "inviteHelp", "showSetup", "retryRow"]) $(id).hidden = true;
+        $("installForm").hidden = false;
+        $("title").textContent = "Установить свой сервер";
+        $("subtitle").textContent = "Введите данные для входа на свой VPS по SSH.";
+        $("sshHost").focus();
+      };
+      $("setupBack").onclick = $("resultBack").onclick = backToConnect;
+      $("sshHost").oninput = $("sshPort").oninput = () => setFingerprint("");
+      $("sshMethod").onchange = () => {
+        const key = $("sshMethod").value === "key";
+        $("sshPasswordRow").hidden = $("sshPassword").disabled = key;
+        $("sshKeyRow").hidden = $("sshKey").disabled = !key;
+        $("sshPassphraseRow").hidden = $("sshPassphrase").disabled = !key;
+        $("sshKey").required = key;
+      };
+      $("installForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const verified = fingerprint;
+        const key = $("sshMethod").value === "key";
+        const request = { host: $("sshHost").value, port: $("sshPort").valueAsNumber, fingerprint: verified };
+        if (verified) Object.assign(request, {
+          user: $("sshUser").value,
+          password: key ? "" : $("sshPassword").value,
+          privateKey: key ? $("sshKey").value.trim() + "\n" : "",
+          passphrase: key ? $("sshPassphrase").value : "",
+        });
+        $("sshFields").disabled = $("installGo").disabled = $("setupBack").disabled = true;
+        $("installStatus").hidden = false;
+        $("installStatus").textContent = verified ? "Загружаю и запускаю z228 на VPS. Это может занять несколько минут…" : "Получаю отпечаток SSH…";
+        showError("");
+        try {
+          const result = await invoke("connect_selfhost", { request });
+          if (!verified) {
+            setFingerprint(result.fingerprint);
+          } else {
+            clearCredentials();
+            $("newAdmin").value = result.adminPassword;
+            $("newInvite").value = result.invite;
+            $("installForm").hidden = true;
+            $("installResult").hidden = false;
+            $("title").textContent = "Сервер установлен";
+            $("subtitle").textContent = "z228 запущен на вашем VPS.";
+          }
+        } catch (err) {
+          setFingerprint("");
+          showError(String(err));
+        } finally {
+          $("sshFields").disabled = $("installGo").disabled = $("setupBack").disabled = false;
+          $("installStatus").hidden = true;
+          $(verified && !$("installResult").hidden ? "openInstalled" : "installGo").focus();
+        }
+      };
+      $("openInstalled").onclick = async () => {
+        $("openInstalled").disabled = $("resultBack").disabled = true;
+        $("openInstalled").textContent = "Проверяю сервер…";
+        showError("");
+        try {
+          const shortcut = $("shortcutRow").hidden ? null : $("shortcut").checked;
+          await invoke("connect_submit", { invite: $("newInvite").value, fp: "", shortcut });
+        } catch (err) {
+          showError(String(err));
+          $("openInstalled").disabled = $("resultBack").disabled = false;
+          $("openInstalled").textContent = "Открыть чат";
+        }
+      };
 
       document.addEventListener("contextmenu", (e) => {
         if (!e.target.closest("textarea, input")) e.preventDefault();

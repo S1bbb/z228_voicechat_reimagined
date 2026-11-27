@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connect-selfhost"
+description = "Enables the connect_selfhost command without any pre-configured scope."
+commands.allow = ["connect_selfhost"]
+
+[[permission]]
+identifier = "deny-connect-selfhost"
+description = "Denies the connect_selfhost command without any pre-configured scope."
+commands.deny = ["connect_selfhost"]

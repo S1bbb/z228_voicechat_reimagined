@@ -18,6 +18,7 @@ use crate::config::{self, Config, ACTIONS};
 use crate::hooks::{self, Action, Hotkeys};
 use crate::invite;
 use crate::pin::{self, CheckError};
+use crate::selfhost;
 use crate::shortcut;
 use crate::tray::{self, Icons, Look, PageState, TrayMenu};
 use crate::update;
@@ -62,6 +63,7 @@ pub struct AppState {
     pub caps: Mutex<HashSet<String>>,
     pub origin: Mutex<Option<Origin>>,
     pub mismatch: AtomicBool,
+    selfhost_busy: AtomicBool,
 }
 
 fn state(app: &AppHandle) -> tauri::State<'_, AppState> {
@@ -132,6 +134,7 @@ pub fn show_connect(app: &AppHandle, error: Option<(String, bool)>) {
             .resizable(false)
             .maximizable(false)
             .center()
+            .on_navigation(|url| matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost") && url.path() == "/connect.html")
             .additional_browser_args(&browser_args())
             .build();
         if let Err(e) = r {
@@ -463,6 +466,23 @@ async fn connect_retry(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn connect_selfhost(window: WebviewWindow, request: Value) -> Result<Value, String> {
+    if window.label() != "connect" {
+        return Err("Установка доступна из окна подключения.".into());
+    }
+    let app = window.app_handle();
+    let helper = app.path().resource_dir().map_err(|e| e.to_string())?.join("selfhost/z228-selfhost.exe");
+    let s = state(app);
+    let busy = &s.selfhost_busy;
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err("Дождитесь окончания текущей операции с VPS.".into());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || selfhost::run(&helper, request)).await;
+    busy.store(false, Ordering::Release);
+    result.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn connect_quit(app: AppHandle) {
     if app.get_webview_window("main").is_some() && !state(&app).mismatch.load(Ordering::Relaxed) {
         close_connect(&app);
@@ -492,6 +512,7 @@ pub fn run() {
             connect_submit,
             connect_retry,
             connect_quit,
+            connect_selfhost,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -527,6 +548,7 @@ pub fn run() {
                 caps: Mutex::new(HashSet::new()),
                 origin: Mutex::new(None),
                 mismatch: AtomicBool::new(false),
+                selfhost_busy: AtomicBool::new(false),
             });
             let (icon, menu) = tray::build(&handle)?;
             *state(&handle).tray.lock().unwrap() = Some((icon, menu, Look::Idle, String::new()));
@@ -551,6 +573,9 @@ pub fn run() {
                         let _ = config::save(&c);
                         notify(app, "ZALUPA228 работает в трее. Голос и горячие клавиши продолжают работать. Выход — правой кнопкой по значку.");
                     }
+                }
+                ("connect", WindowEvent::CloseRequested { api, .. }) if state(app).selfhost_busy.load(Ordering::Acquire) => {
+                    api.prevent_close();
                 }
                 ("connect", WindowEvent::Destroyed) => {
                     if app.get_webview_window("main").is_none() || state(app).mismatch.load(Ordering::Relaxed) {

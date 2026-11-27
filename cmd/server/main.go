@@ -64,7 +64,7 @@ func main() {
 	open := fl.Bool("open", false, "открыть чат в браузере после запуска")
 	showVersion := fl.Bool("version", false, "показать версию")
 	publicIP := fl.String("public-ip", strings.Join(cfg.RTCPublicIPs, ","), "доп. адреса для голоса через запятую (внешний IP, IP VPN)")
-	fl.IntVar(&cfg.Port, "port", cfg.Port, "HTTP-порт")
+	fl.IntVar(&cfg.Port, "port", cfg.Port, "HTTP-порт (0 — выключить HTTP)")
 	fl.IntVar(&cfg.HTTPSPort, "https-port", cfg.HTTPSPort, "HTTPS-порт (0 — выключить, например за reverse proxy)")
 	fl.IntVar(&cfg.RTCPort, "rtc-port", cfg.RTCPort, "порт для голоса (UDP + TCP)")
 	fl.StringVar(&cfg.DataDir, "data", cfg.DataDir, "каталог данных (БД, загрузки, сертификаты)")
@@ -79,6 +79,9 @@ func main() {
 	if *showVersion {
 		fmt.Println("z228", version)
 		return
+	}
+	if cfg.Port == 0 && (cfg.HTTPSPort <= 0 || cfg.TLSDomain != "") {
+		log.Fatal("для -port 0 нужен HTTPS без автоматического сертификата Let's Encrypt")
 	}
 	cfg.RTCPublicIPs = splitCSV(*publicIP)
 	if *radmin || *lanOnly {
@@ -185,9 +188,11 @@ func main() {
 		}
 	}
 
-	httpSrv := &http.Server{Addr: net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.Port)), Handler: httpHandler, ReadHeaderTimeout: 10 * time.Second}
-	servers = append(servers, httpSrv)
-	go serve(httpSrv, nil)
+	if cfg.Port != 0 {
+		httpSrv := &http.Server{Addr: net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.Port)), Handler: httpHandler, ReadHeaderTimeout: 10 * time.Second}
+		servers = append(servers, httpSrv)
+		go serve(httpSrv, nil)
+	}
 
 	if tlsConf != nil && cfg.HTTPSPort > 0 {
 		httpsSrv := &http.Server{Addr: net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.HTTPSPort)), Handler: mux, TLSConfig: tlsConf, ReadHeaderTimeout: 10 * time.Second}
@@ -199,7 +204,11 @@ func main() {
 	printBanner(cfg, addrs, ips, adminPassword, generated, *radmin)
 	if *open {
 		// На своём ПК — через localhost: там микрофон работает без HTTPS и без предупреждений о сертификате.
-		openBrowser(fmt.Sprintf("http://localhost:%d", cfg.Port))
+		if cfg.Port != 0 {
+			openBrowser(fmt.Sprintf("http://localhost:%d", cfg.Port))
+		} else {
+			openBrowser(fmt.Sprintf("https://localhost:%d", cfg.HTTPSPort))
+		}
 	}
 
 	<-ctx.Done()
@@ -346,7 +355,11 @@ func printBanner(cfg config.Config, addrs []netinfo.Addr, ips *ipSet, adminPw st
 	fmt.Printf("  ║  z228 %-38s ║\n", version+" — "+cfg.ServerName)
 	fmt.Println("  ╚══════════════════════════════════════════════╝")
 	fmt.Println()
-	fmt.Printf("  Этот ПК:      http://localhost:%d\n", cfg.Port)
+	if cfg.Port != 0 {
+		fmt.Printf("  Этот ПК:      http://localhost:%d\n", cfg.Port)
+	} else {
+		fmt.Printf("  Этот ПК:      %s\n", url("localhost"))
+	}
 
 	if cfg.TLSDomain != "" {
 		fmt.Printf("  Домен:        %s\n", url(cfg.TLSDomain))

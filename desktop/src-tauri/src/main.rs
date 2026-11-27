@@ -6,6 +6,7 @@ mod config;
 mod hooks;
 mod invite;
 mod pin;
+mod selfhost;
 mod shortcut;
 mod tray;
 mod update;
