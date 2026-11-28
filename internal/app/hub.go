@@ -253,9 +253,7 @@ func (s *session) requestClose() {
 func (s *session) stop() {
 	s.stopOnce.Do(func() {
 		close(s.done)
-		if s.conn != nil {
-			_ = s.conn.Close()
-		}
+		_ = s.conn.Close()
 	})
 }
 
@@ -342,7 +340,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	inviteCode := ""
 	nick, ok := normalizeNick(m.Nickname)
 	if !ok {
-		log.Printf("отказ входа (%s): плохой ник %q", s.ip, m.Nickname)
+		log.Printf("отказ входа (%s): плохой ник %q", s.conn.RemoteAddr(), m.Nickname)
 		s.send("hello-rejected", map[string]any{"reason": "nickname", "message": "Ник: от 1 до 32 символов, без < > (и не AI — так зовут бота)."})
 		return false
 	}
@@ -389,7 +387,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	old := h.byNick[key]
 	if old != nil && old.clientID != clientID {
 		h.mu.Unlock()
-		log.Printf("отказ входа (%s): ник %q уже занят", s.ip, nick)
+		log.Printf("отказ входа (%s): ник %q уже занят", s.conn.RemoteAddr(), nick)
 		s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
 		return false
 	}
@@ -881,10 +879,6 @@ func (h *Hub) handle(s *session, m *inMsg) {
 }
 
 func (h *Hub) voiceJoin(s *session, channelID int64, joinID string) {
-	h.voiceJoinMode(s, channelID, joinID, false)
-}
-
-func (h *Hub) voiceJoinMode(s *session, channelID int64, joinID string, clientOffers bool) {
 	ch, err := h.opts.Store.Channel(context.Background(), channelID)
 	if err != nil || ch.Kind != "voice" {
 		s.sendError("Голосовой канал не найден.")
@@ -932,11 +926,7 @@ func (h *Hub) voiceJoinMode(s *session, channelID int64, joinID string, clientOf
 	}
 	// Сигнал «voice-joined» должен уйти раньше первого offer.
 	signal("voice-joined", map[string]any{"channelId": channelID})
-	if clientOffers {
-		peer, err = h.opts.SFU.JoinAnswerer(strconv.FormatInt(channelID, 10), s.id, signal, onClosed)
-	} else {
-		peer, err = h.opts.SFU.Join(strconv.FormatInt(channelID, 10), s.id, signal, onClosed)
-	}
+	peer, err = h.opts.SFU.Join(strconv.FormatInt(channelID, 10), s.id, signal, onClosed)
 	if err != nil {
 		log.Printf("RTC join: %v", err)
 		signal("voice-left", map[string]any{"message": "Не удалось подключиться к голосу."})

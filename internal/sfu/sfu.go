@@ -116,23 +116,15 @@ type Peer struct {
 	wantVideo  map[string]bool // какие видеотреки участник сейчас смотрит (ключ "<id>/screen|camera")
 	pendingICE []webrtc.ICECandidateInit
 	onClosed   func()
-	calls      *callsPeer // только для клиента Mattermost Calls
 }
 
 // Join создаёт соединение участника peerID в комнате roomID и сразу отправляет ему offer.
 func (s *SFU) Join(roomID, peerID string, signal Signal, onClosed func()) (*Peer, error) {
-	return s.join(roomID, peerID, signal, onClosed, false)
-}
-
-func (s *SFU) join(roomID, peerID string, signal Signal, onClosed func(), clientOffers bool) (*Peer, error) {
 	pc, err := s.api.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		return nil, err
 	}
 	for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeVideo} {
-		if clientOffers {
-			break
-		}
 		if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
 			_ = pc.Close()
 			return nil, err
@@ -140,9 +132,6 @@ func (s *SFU) join(roomID, peerID string, signal Signal, onClosed func(), client
 	}
 
 	p := &Peer{ID: peerID, sfu: s, pc: pc, signal: signal, senders: map[string]*webrtc.RTPSender{}, onClosed: onClosed}
-	if clientOffers {
-		p.initCalls()
-	}
 
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c == nil {
@@ -167,11 +156,7 @@ func (s *SFU) join(roomID, peerID string, signal Signal, onClosed func(), client
 	})
 
 	pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
-		label := trackLabel(pc, receiver, remote)
-		if clientOffers {
-			label = callsTrackLabel(remote)
-		}
-		p.publish(remote, label)
+		p.publish(remote, trackLabel(pc, receiver, remote))
 	})
 
 	// Порядок блокировок: s.mu -> r.mu (как в Close), чтобы пустую комнату не удалили у нас из-под рук.
@@ -367,11 +352,6 @@ func (p *Peer) negotiate() {
 		p.mu.Unlock()
 		return
 	}
-	if p.calls != nil && (p.calls.awaitingOffer || p.calls.clientLocked) {
-		p.needOffer = true
-		p.mu.Unlock()
-		return
-	}
 	if p.offering {
 		p.needOffer = true
 		p.mu.Unlock()
@@ -414,9 +394,6 @@ func (p *Peer) negotiate() {
 		sdp = ld.SDP
 	}
 	p.signal("rtc-offer", map[string]any{"sdp": sdp})
-	if p.calls != nil {
-		p.sendMediaMap()
-	}
 	time.AfterFunc(answerTimeout, func() { p.answerTimedOut(seq) })
 }
 

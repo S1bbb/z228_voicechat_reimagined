@@ -74,7 +74,6 @@ func main() {
 	fl.StringVar(&cfg.AdminPassword, "admin-password", cfg.AdminPassword, "пароль администратора (пусто — сгенерировать)")
 	fl.StringVar(&cfg.TLSDomain, "domain", cfg.TLSDomain, "домен для бесплатного сертификата Let's Encrypt")
 	fl.StringVar(&cfg.WebDir, "web-dir", cfg.WebDir, "брать фронтенд с диска (для разработки)")
-	fl.BoolVar(&cfg.Mattermost, "mattermost", cfg.Mattermost, "включить API мобильного Mattermost (чат и голос)")
 	_ = fl.Parse(os.Args[1:])
 
 	if *showVersion {
@@ -137,13 +136,6 @@ func main() {
 		_ = json.NewEncoder(w).Encode(map[string]string{"app": "z228", "name": cfg.ServerName, "version": version})
 	})
 	mux.Handle("/uploads/", hub.UploadsHandler())
-	if cfg.Mattermost {
-		mm, closeMM := hub.MattermostHandler()
-		defer closeMM()
-		mux.Handle("/api/v4/", mm)
-		mux.Handle("/plugins/com.mattermost.calls/", mm)
-		log.Println("Mattermost: мобильный API включён (чат и голос)")
-	}
 	mux.Handle("/", staticHandler(cfg.WebDir))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
