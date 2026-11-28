@@ -993,7 +993,6 @@ function renderChannels() {
     }
   }
 
-  if (can("create_folders")) root.append(h("button.channel-folder-create", { type: "button", onclick: () => folderNameDialog() }, h("span", { html: icon("plus", 16) }), "Создать папку"));
   for (const folder of S.folders || []) {
     const key = `folder-${folder.id}`;
     const expanded = !collapsed[key];
@@ -2416,15 +2415,21 @@ function toggleFocus(key) {
 let layerAnchor = null;
 
 function closeLayer() {
+  const layer = $("#layer");
+  if (layer.classList.contains("above-settings") && layer.contains(document.activeElement)) layerAnchor?.focus();
   layerAnchor = null;
-  $("#layer").innerHTML = "";
+  layer.replaceChildren();
+  layer.classList.remove("above-settings");
   $$(".msg.menu-open").forEach((el) => el.classList.remove("menu-open"));
 }
 
 function popover(content, anchor, { side = "right", x, y } = {}) {
   closeLayer();
   const pop = h("div.popover", null, content);
-  $("#layer").append(pop);
+  const layer = $("#layer");
+  const inSettings = !!anchor?.closest(".settings");
+  layer.classList.toggle("above-settings", inSettings);
+  layer.append(pop);
   layerAnchor = anchor || null;
   const r = anchor ? anchor.getBoundingClientRect() : { left: x, right: x, top: y, bottom: y };
   const pw = pop.offsetWidth;
@@ -2439,6 +2444,7 @@ function popover(content, anchor, { side = "right", x, y } = {}) {
   top = Math.max(8, Math.min(top, innerHeight - ph - 8));
   pop.style.left = left + "px";
   pop.style.top = top + "px";
+  if (inSettings) $("button", pop)?.focus({ preventScroll: true });
   return pop;
 }
 
@@ -2664,7 +2670,7 @@ function userMenu(e, u) {
   }
   if (isMe) {
     menu.append(menuItem("Сменить аватарку", () => openSettings("profile"), { iconName: "edit" }));
-    menu.append(menuItem("Настройки", () => openSettings("voice"), { iconName: "gear" }));
+    menu.append(menuItem("Настройки", () => openSettings(), { iconName: "gear" }));
   }
   const manage = !isMe && u.nickname !== S.bot && (can("admin") || can("mute") || can("kick"));
   if (manage) {
@@ -2724,7 +2730,7 @@ function offlineText(nick) {
   return m ? "Не в сети · был(а) " + agoText(m.lastSeen) : "Не в сети";
 }
 
-function channelMenu(e, ch) {
+function channelMenu(e, ch, anchor = null) {
   if (!can("channels") || ch.kind === "dm") return;
   e.preventDefault();
   const menu = h(
@@ -2738,7 +2744,7 @@ function channelMenu(e, ch) {
     h("div.menu-sep"),
     menuItem("Удалить канал", () => deleteChannelDialog(ch), { danger: true, iconName: "trash" })
   );
-  popover(menu, null, { x: e.clientX, y: e.clientY });
+  popover(menu, anchor, anchor ? { side: "bottom" } : { x: e.clientX, y: e.clientY });
 }
 
 function messageMenu(e, m) {
@@ -3116,12 +3122,14 @@ function deleteChannelDialog(ch) {
 
 let settingsSection = "voice";
 let settingsEl = null;
+let settingsIndex = false;
 let stopMicTest = null;
 let stopPreview = null; // «Послушать себя» с фильтром голоса
 
-function openSettings(section = "voice") {
+function openSettings(section) {
   closeLayer();
-  settingsSection = section;
+  settingsIndex = !section;
+  settingsSection = section || "voice";
   if (!settingsEl) {
     settingsEl = h("div.settings");
     document.body.append(settingsEl);
@@ -3130,6 +3138,7 @@ function openSettings(section = "voice") {
 }
 
 function closeSettings() {
+  if (settingsEl?.contains(layerAnchor)) closeLayer();
   S.invitesRequested = false;
   S.bansRequested = false;
   S.aiRequested = false;
@@ -3187,8 +3196,49 @@ function restoreDrafts(d) {
   }
 }
 
+function confirmSettingsExit(admin = false) {
+  const title = admin ? "Выйти из админки?" : "Выйти из аккаунта?";
+  const description = admin
+    ? "Вы останетесь в чате. Для повторного входа в админку понадобится пароль администратора."
+    : "Вы вернётесь на экран входа и отключитесь от голосового канала.";
+  const action = admin ? "Выйти из админки" : "Выйти";
+  const dialog = h("dialog.modal.settings-confirm", {
+    "aria-labelledby": "settings-confirm-title",
+    "aria-describedby": "settings-confirm-description",
+  }, h("form", { method: "dialog" },
+    h("div.modal-head", null, h("h2#settings-confirm-title", null, title)),
+    h("div.modal-body", null, h("p#settings-confirm-description", null, description)),
+    h("div.modal-foot", null,
+      h("button.btn", { type: "submit", value: "cancel", autofocus: true }, "Отмена"),
+      h("button.btn.btn-danger", { type: "submit", value: "confirm" }, action),
+    ),
+  ));
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (dialog.returnValue === "confirm") {
+      if (admin) send("admin-logout");
+      else logout();
+    }
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+const settingsServerIcons = {
+  admin: "lock",
+  "adm-access": "lock",
+  "adm-people": "users",
+  "adm-roles": "crown",
+  "adm-accounts": "user",
+  "adm-labels": "eye",
+  "adm-channels": "hash",
+  "adm-ai": "sparkle",
+  "adm-backup": "download",
+};
+
 function renderSettings() {
   if (!settingsEl) return;
+  if (settingsEl.contains(layerAnchor)) closeLayer();
   const drafts = settingsDrafts();
   if (stopMicTest) {
     stopMicTest.stop();
@@ -3198,42 +3248,87 @@ function renderSettings() {
     stopPreview.stop();
     stopPreview = null;
   }
-  settingsEl.innerHTML = "";
-  const navBtn = (id, label, cls = "") =>
-    h("button" + (settingsSection === id ? ".sel" : "") + cls, { onclick: () => ((settingsSection = id), renderSettings()) }, label);
-  const nav = h(
-    "div.settings-nav",
-    null,
-    h(
-      "div.settings-nav-inner",
-      null,
-      h("div.category", null, "Настройки приложения"),
-      navBtn("profile", "Профиль"),
-      navBtn("voice", "Голос и видео"),
-      navBtn("look", "Внешний вид"),
-      navBtn("notify", "Уведомления"),
-      navBtn("keys", "Горячие клавиши"),
-      isDesktop ? navBtn("app", "Приложение") : null,
-      h("div.category", null, canManage() ? "Администрирование" : "Сервер"),
-      ...(canManage() ? adminTabs().map(([id, label]) => navBtn(id, label)) : [navBtn("admin", "Войти как админ")]),
-      S.admin ? h("button", { onclick: () => send("admin-logout") }, "Выйти из админки") : null,
-      h("div.category", null, "Прочее"),
-      navBtn("donate", "Поддержать"),
-      h("div.menu-sep"),
-      h("button.danger", { onclick: logout }, "Выйти")
-    )
+  const tabs = adminTabs();
+  if (isAdminSection() && !tabs.some(([id]) => id === settingsSection)) {
+    settingsSection = tabs[0]?.[0] || "admin";
+  }
+  const onServer = isAdminSection();
+  const previousFocus = document.activeElement?.dataset.settingsControl;
+  const previousList = $(".settings-nav-list", settingsEl);
+  const previousGroup = previousList?.dataset.group;
+  const previousScroll = previousList?.scrollTop || 0;
+  settingsEl.classList.toggle("settings-index", settingsIndex);
+  settingsEl.replaceChildren();
+
+  const appSections = [
+    ["profile", "Профиль", "user"],
+    ["voice", "Голос и видео", "headphones"],
+    ["look", "Внешний вид", "sliders"],
+    ["notify", "Уведомления", "bell"],
+    ["keys", "Горячие клавиши", "keyboard"],
+    ...(isDesktop ? [["app", "Приложение", "screen"]] : []),
+  ];
+  const serverSections = tabs.length
+    ? tabs.map(([id, label]) => [id, label, settingsServerIcons[id]])
+    : [["admin", "Войти как админ", settingsServerIcons.admin]];
+  const navBtn = (id, label, iconName) => h("button.settings-nav-item" + (settingsSection === id ? ".sel" : ""), {
+    type: "button",
+    "aria-current": settingsSection === id ? "page" : null,
+    dataset: { settingsControl: id },
+    onclick: () => {
+      settingsSection = id;
+      settingsIndex = false;
+      renderSettings();
+      if (matchMedia("(max-width: 760px)").matches) $(".settings-back", settingsEl)?.focus();
+    },
+  }, h("span.settings-nav-icon", { html: icon(iconName, 18) }), h("span", null, label));
+  const switchGroup = (server) => {
+    if (server === onServer) return;
+    settingsSection = server ? serverSections[0][0] : "profile";
+    renderSettings();
+  };
+  const groupButton = (server, label) => h("button", {
+    type: "button",
+    "aria-pressed": String(server === onServer),
+    dataset: { settingsControl: server ? "server-group" : "app-group" },
+    onclick: () => switchGroup(server),
+  }, label);
+  const closeButton = () => h("button.icon-btn", {
+    type: "button", title: "Закрыть настройки", "aria-label": "Закрыть настройки", html: icon("close", 20), onclick: closeSettings,
+  });
+  const list = h("div.settings-nav-list", { dataset: { group: onServer ? "server" : "app" } },
+    (onServer ? serverSections : appSections).map(([id, label, iconName]) => navBtn(id, label, iconName)));
+  const nickname = S.me?.nickname || S.nick;
+  const nav = h("nav.settings-nav", { "aria-label": "Разделы настроек" },
+    h("div.settings-nav-header", null, h("h2", null, "Настройки"), h("div.settings-mobile-close", null, closeButton())),
+    h("div.settings-account", null, avatar(nickname, 36),
+      h("div.settings-account-text", null, h("strong", null, nickname), S.admin ? h("span", null, "Вход администратора") : null)),
+    h("div.settings-groups", { role: "group", "aria-label": "Группы настроек" },
+      groupButton(false, "Приложение"), groupButton(true, "Сервер")),
+    list,
+    h("div.settings-nav-footer", null,
+      navBtn("donate", "Поддержать", "heart"),
+      S.admin ? h("button.settings-nav-item", { type: "button", onclick: () => confirmSettingsExit(true) },
+        h("span.settings-nav-icon", { html: icon("crown", 18) }), "Выйти из админки") : null,
+      h("button.settings-nav-item.danger", { type: "button", onclick: () => confirmSettingsExit() },
+        h("span.settings-nav-icon", { html: icon("logout", 18) }), "Выйти"),
+    ),
   );
   const content = h("div.settings-content-inner");
-  const wrap = h(
-    "div.settings-content",
-    null,
-    content,
-    h("div.settings-close", null, h("button.icon-btn", { html: icon("close", 18), onclick: closeSettings }), "ESC")
-  );
-  settingsEl.append(nav, wrap);
-  if (isAdminSection() && canManage() && !adminTabs().some(([id]) => id === settingsSection)) settingsSection = firstAdminTab();
-  if (!canManage() && settingsSection.startsWith("adm-")) settingsSection = "admin";
-  const tab = adminTabs().find(([id]) => id === settingsSection);
+  const back = h("button.settings-back.btn", {
+    type: "button",
+    onclick: () => {
+      settingsIndex = true;
+      renderSettings();
+      $(".settings-nav [aria-current=page]", settingsEl)?.focus();
+    },
+  }, h("span", { html: icon("chevronLeft", 16) }), "К разделам");
+  settingsEl.append(nav, h("div.settings-content", null,
+    h("div.settings-toolbar", null, back, closeButton()),
+    h("div.settings-content-scroll", null, content),
+  ));
+
+  const tab = tabs.find(([id]) => id === settingsSection);
   const fn = tab
     ? (c) => {
         c.append(h("h2", null, tab[1]));
@@ -3243,6 +3338,11 @@ function renderSettings() {
     : { profile: settingsProfile, voice: settingsVoice, look: settingsLook, notify: settingsNotify, keys: settingsKeys, app: settingsApp, admin: settingsAdmin, donate: settingsDonate }[settingsSection];
   fn(content);
   restoreDrafts(drafts);
+  if (list.dataset.group === previousGroup) list.scrollTop = previousScroll;
+  if (previousFocus) {
+    $$(".settings-nav [data-settings-control]", settingsEl)
+      .find((button) => button.dataset.settingsControl === previousFocus)?.focus({ preventScroll: true });
+  }
 }
 
 async function settingsVoice(c) {
@@ -3914,7 +4014,7 @@ function adminTabs() {
   if (can("admin")) tabs.push(["adm-roles", "Роли и права", "Цвет роли, её место в списке участников и что она разрешает.", settingsRoles]);
   if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "Пароли защищают ники и доступ по ролям.", settingsAccounts]);
   if (!can("admin") && can("create_labels")) tabs.push(["adm-labels", "Метки", "Создание цветных меток для папок.", settingsRoleCreate]);
-  if (can("channels")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
+  if (can("channels") || can("create_folders")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
   if (can("admin")) tabs.push(["adm-ai", "ИИ", "", settingsAI]);
   if (can("admin")) tabs.push(["adm-backup", "Резервные копии", "", settingsBackup]);
   return tabs;
@@ -3965,39 +4065,55 @@ function settingsAccounts(c) {
 }
 
 function settingsChannels(c) {
-  if (can("create_folders")) c.append(h("button.btn", { onclick: () => folderNameDialog() }, "Создать папку"));
-  if (can("admin")) {
-    for (const folder of S.folders || []) {
-      c.append(h("div.admin-row", null, h("span", { html: icon("folder", 18) }), h("span.name", null, folder.name), channelRoleTags(folder),
-        h("button.icon-btn", { title: "Настройки папки", "aria-label": `Настройки папки ${folder.name}`, html: icon("gear", 18), onclick: (e) => folderMenu(folder, e.currentTarget) })));
-    }
-  }
-  const list = h("div.admin-list");
+  const manageChannels = can("channels");
+  const manageFolders = can("admin");
+  const rowMenuButton = (label, open) => h("button.icon-btn.channel-admin-menu", {
+    type: "button", "aria-label": label, title: label, html: icon("more", 18), onclick: open,
+  });
+  const groups = new Map();
   for (const ch of S.channels) {
-    list.append(
-      h(
-        "div.admin-row",
-        null,
-        h("span", { html: icon(ch.kind === "text" ? "hash" : "speaker", 18) }),
-        h("span.name", null, ch.name),
-        can("admin") ? h("button.icon-btn", { html: icon("folder", 18), title: "Переместить в папку", "aria-label": `Переместить ${ch.name} в папку`, onclick: () => moveChannelToFolder(ch) }) : null,
-        h("button.icon-btn", { html: icon("lock", 18), title: "Доступ к каналу", "aria-label": `Доступ к каналу ${ch.name}`, onclick: () => channelAccessDialog(ch) }),
-        h("button.icon-btn", { html: icon("up", 18), title: "Выше", onclick: () => send("channel-move", { id: ch.id, dir: -1 }) }),
-        h("button.icon-btn", { html: icon("down", 18), title: "Ниже", onclick: () => send("channel-move", { id: ch.id, dir: 1 }) }),
-        h("button.icon-btn", { html: icon("edit", 18), title: "Переименовать", onclick: () => renameChannelDialog(ch) }),
-        h("button.icon-btn.danger", { html: icon("trash", 18), title: "Удалить", onclick: () => deleteChannelDialog(ch) })
-      )
-    );
+    const key = ch.folderId || 0;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(ch);
   }
-  c.append(
-    list,
-    h(
-      "div",
-      { style: { display: "flex", gap: "8px", marginTop: "12px" } },
-      h("button.btn", { onclick: () => createChannelDialog("text") }, "+ Текстовый канал"),
-      h("button.btn", { onclick: () => createChannelDialog("voice") }, "+ Голосовой канал")
-    )
+  const adminRow = (ch) => {
+    const voice = ch.kind === "voice";
+    return h("li.channel-admin-row", null,
+      h("span.channel-admin-type", { title: voice ? "Голосовой канал" : "Текстовый канал", html: icon(voice ? "speaker" : "hash", 18) }),
+      h("span.channel-admin-name", null, ch.name),
+      ch.access ? channelLock() : null,
+      manageChannels ? rowMenuButton("Действия канала " + ch.name, (e) => channelMenu(e, ch, e.currentTarget)) : null,
+    );
+  };
+  const groupCard = (folder) => {
+    const channels = groups.get(folder?.id || 0) || [];
+    return h("section.channel-admin-group", null,
+      h("header.channel-admin-group-header", null,
+        h("span.channel-admin-group-icon", { html: icon(folder ? "folder" : "hash", 20) }),
+        h("div.channel-admin-group-name", null,
+          h("h3", null, folder?.name || "Вне папок"),
+          folder ? channelRoleTags(folder) : null),
+        h("span.channel-admin-count", { "aria-label": "Каналов: " + channels.length, title: "Каналов" }, channels.length),
+        folder?.access ? channelLock() : null,
+        folder && manageFolders ? rowMenuButton("Действия папки " + folder.name, (e) => folderMenu(folder, e.currentTarget)) : null,
+      ),
+      channels.length ? h("ul.channel-admin-rows", null,
+        [...channels.filter((ch) => ch.kind === "text"), ...channels.filter((ch) => ch.kind === "voice")].map(adminRow))
+        : h("p.channel-admin-empty", null, folder ? "В папке пока нет каналов." : "Каналов пока нет."),
+    );
+  };
+  const toolbar = h("div.channel-admin-toolbar", null,
+    manageChannels ? h("button.btn.btn-primary", { type: "button", onclick: () => createChannelDialog("text") },
+      h("span", { html: icon("plus", 16) }), "Создать канал") : null,
+    can("create_folders") ? h("button.btn", { type: "button", onclick: () => folderNameDialog() },
+      h("span", { html: icon("folder", 16) }), "Создать папку") : null,
   );
+  const folders = S.folders || [];
+  const outside = groups.get(0) || [];
+  c.append(toolbar, h("div.channel-admin-groups", null,
+    folders.map(groupCard),
+    outside.length || !folders.length ? groupCard(null) : null,
+  ));
 }
 
 function settingsOnline(c) {
@@ -4927,7 +5043,7 @@ function bindUi() {
   $("#deafBtn").onclick = toggleDeafen;
   $("#stMic").onclick = toggleMute;
   $("#stDeaf").onclick = toggleDeafen;
-  $("#settingsBtn").onclick = () => openSettings("voice");
+  $("#settingsBtn").onclick = () => openSettings();
   $("#vpLeave").onclick = leaveVoice;
   $("#stLeave").onclick = leaveVoice;
   $("#vpScreen").onclick = toggleScreen;
@@ -4997,7 +5113,7 @@ function bindUi() {
         : []),
       menuItem("Статистика голоса", statsDialog, { iconName: "chart" }),
       ...(isDesktop ? [] : [menuItem("Приложение для Windows", desktopAppDialog, { iconName: "download" })]),
-      menuItem("Настройки", () => openSettings("voice"), { iconName: "gear" }),
+      menuItem("Настройки", () => openSettings(), { iconName: "gear" }),
       menuItem("Поддержать", () => openSettings("donate"), { iconName: "heart" }),
       h("div.menu-sep"),
       menuItem("Выйти", logout, { danger: true, iconName: "logout" })
@@ -5014,6 +5130,7 @@ function bindUi() {
   });
 
   document.addEventListener("keydown", (e) => {
+    if ($(".settings-confirm[open]")) return;
     if (e.key === "Escape") {
       if ($("#searchPanel") && !document.querySelector(".modal-backdrop") && !$("#layer").children.length) closeSearch();
       if (!$("#lightbox").hidden) closeLightbox();

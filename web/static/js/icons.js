@@ -27,8 +27,14 @@ const P = {
   trash:
     '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>',
   close: '<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  user: '<circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 21v-1.5a7 7 0 0 1 14 0V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  sliders: '<path d="M4 7h5m4 0h7M4 17h9m4 0h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="11" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  bell: '<path d="M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 21h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  keyboard: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 10h.01m5 0h.01m5 0h.01M8 15h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  sparkle: '<path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   users:
     '<circle cx="9" cy="8" r="4" fill="currentColor"/><path d="M1.5 21a7.5 7.5 0 0 1 15 0z" fill="currentColor"/><circle cx="17" cy="7" r="3" fill="currentColor" opacity=".6"/><path d="M17.5 13a6 6 0 0 1 5 8h-4.5a9 9 0 0 0-2.5-7.5c.6-.3 1.3-.5 2-.5z" fill="currentColor" opacity=".6"/>',
+  more: '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   chevron: '<path d="M7 9l5 5 5-5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   crown: '<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="currentColor"/>',

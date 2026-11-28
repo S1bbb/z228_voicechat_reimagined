@@ -468,39 +468,44 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	return nil
 }
 
-// MoveChannel сдвигает канал на одну позицию вверх (dir<0) или вниз (dir>0) внутри своего типа.
+// MoveChannel сдвигает канал на одну позицию вверх (dir<0) или вниз (dir>0) внутри папки и своего типа.
 func (s *Store) MoveChannel(ctx context.Context, id int64, dir int) error {
-	chs, err := s.Channels(ctx)
-	if err != nil {
-		return err
-	}
-	target, err := s.Channel(ctx, id)
-	if err != nil {
-		return err
-	}
-	var same []Channel
-	idx := -1
-	for _, c := range chs {
-		if c.Kind != target.Kind {
-			continue
-		}
-		if c.ID == id {
-			idx = len(same)
-		}
-		same = append(same, c)
-	}
-	j := idx + dir
-	if idx < 0 || j < 0 || j >= len(same) {
-		return nil
-	}
-	same[idx], same[j] = same[j], same[idx]
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for i, c := range same {
-		if _, err := tx.ExecContext(ctx, `UPDATE channels SET position=? WHERE id=?`, i, c.ID); err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT c.id
+		FROM channels c JOIN channels target ON target.id=?
+		WHERE target.kind IN ('text','voice') AND c.kind=target.kind AND c.folder_id IS target.folder_id
+		ORDER BY c.position, c.id`, id)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	idx := -1
+	for rows.Next() {
+		var channelID int64
+		if err := rows.Scan(&channelID); err != nil {
+			rows.Close()
+			return err
+		}
+		if channelID == id {
+			idx = len(ids)
+		}
+		ids = append(ids, channelID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	j := idx + dir
+	if idx < 0 || j < 0 || j >= len(ids) || j == idx {
+		return nil
+	}
+	ids[idx], ids[j] = ids[j], ids[idx]
+	for position, channelID := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE channels SET position=? WHERE id=?`, position, channelID); err != nil {
 			return err
 		}
 	}
