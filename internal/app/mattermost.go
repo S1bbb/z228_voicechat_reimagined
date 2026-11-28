@@ -4,6 +4,7 @@ package app
 // обычные сессии Hub; отдельной базы пользователей, каналов или сообщений нет.
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -25,12 +26,14 @@ const mmCalls = "custom_com.mattermost.calls_"
 type mmObject = map[string]any
 
 type mattermost struct {
-	h        *Hub
-	mu       sync.Mutex
-	sessions map[string]*mmSession
-	names    map[string]string
-	router   *http.ServeMux
-	calls    map[int64]mmObject
+	h            *Hub
+	mu           sync.Mutex
+	loginMu      sync.Mutex
+	sessions     map[string]*mmSession
+	names        map[string]string
+	router       *http.ServeMux
+	calls        map[int64]mmObject
+	clientSecret string
 }
 
 type mmSession struct {
@@ -54,6 +57,10 @@ type mmSession struct {
 // Close вызывается при остановке HTTP-сервера, завершая мобильные сессии.
 func (h *Hub) MattermostHandler() (http.Handler, func()) {
 	g := &mattermost{h: h, sessions: map[string]*mmSession{}, names: map[string]string{}, calls: map[int64]mmObject{}}
+	g.clientSecret = h.opts.AdminPassword
+	if g.clientSecret == "" {
+		g.clientSecret = randomHex(32)
+	}
 	g.routes()
 	done := make(chan struct{})
 	go func() {
@@ -263,15 +270,32 @@ func (g *mattermost) login(w http.ResponseWriter, r *http.Request) {
 	if !mmDecode(w, r, &req) {
 		return
 	}
+	g.loginMu.Lock()
+	defer g.loginMu.Unlock()
 	// На открытом сервере мобильная форма всё равно требует непустой пароль.
 	// '-' означает вход без ключа; на закрытом сервере это обычный неверный ключ.
 	if req.Password == "-" {
 		req.Password = ""
 	}
 	nick, _ := normalizeNick(req.Login)
-	seed := sha256.Sum256([]byte("z228-mattermost\x00" + strings.ToLower(nick) + "\x00" + req.Device + "\x00" + strings.TrimSpace(req.Password)))
+	// device_id бывает пустым (push выключен). Он не является доказательством
+	// владения уже открытой сессией: для её замены нужен её bearer token.
+	g.h.mu.Lock()
+	old := g.h.byNick[strings.ToLower(nick)]
+	g.h.mu.Unlock()
+	if old != nil {
+		current := g.authenticate(r)
+		if current == nil || current.s != old {
+			mmError(w, 401, "Этот ник уже занят. Выйдите из прежнего клиента или выберите другой ник.")
+			return
+		}
+	}
+	// Не раскрываем через предсказуемый clientId идентификатор внутренней /ws-сессии.
+	mac := hmac.New(sha256.New, []byte(g.clientSecret))
+	_, _ = mac.Write([]byte("z228-mattermost\x00" + strings.ToLower(nick) + "\x00" + req.Device + "\x00" + strings.TrimSpace(req.Password)))
+	clientID := hex.EncodeToString(mac.Sum(nil))
 	s := &session{hub: g.h, out: make(chan []byte, 512), done: make(chan struct{}), closing: make(chan struct{}), ip: clientIP(r)}
-	if !g.h.register(s, &inMsg{Nickname: req.Login, Password: req.Password, ClientID: hex.EncodeToString(seed[:])}) {
+	if !g.h.register(s, &inMsg{Nickname: req.Login, Password: req.Password, ClientID: clientID}) {
 		var result mmObject
 		select {
 		case b := <-s.out:

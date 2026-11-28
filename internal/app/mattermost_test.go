@@ -148,6 +148,7 @@ func TestMattermostMobileBootstrapAndSharedChat(t *testing.T) {
 	f.request(t, "GET", "/api/v4/system/ping", "", nil, 200)
 	f.request(t, "GET", "/api/v4/config/client?format=old", "", nil, 200)
 	token, uid := f.login(t, "Телефон", "-")
+	f.request(t, "POST", "/api/v4/users/login", "", mmObject{"login_id": "Телефон", "password": "-", "device_id": "test-device-Телефон"}, 401)
 	for _, path := range []string{"/users/me", "/users/me/teams", "/users/me/teams/members", "/users/me/teams/" + mmTeam + "/channels", "/users/me/teams/" + mmTeam + "/channels/members", "/users/" + uid + "/teams/" + mmTeam + "/channels/categories", "/users/me/preferences"} {
 		f.request(t, "GET", "/api/v4"+path, token, nil, 200)
 	}
