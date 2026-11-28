@@ -47,8 +47,8 @@ func Load() Config {
 		DataDir:    envString("DATA_DIR", "data"),
 		WebDir:     envString("WEB_DIR", ""),
 
-		ServerName:              envString("SERVER_NAME", "ZALUPA228"),
-		ServerSlogan:            envString("SERVER_SLOGAN", "кто не с нами - сосите хуй"),
+		ServerName:              envString("SERVER_NAME", "FideChat"),
+		ServerSlogan:            envString("SERVER_SLOGAN", ""),
 		ServerPassword:          envString("SERVER_PASSWORD", ""),
 		AdminPassword:           envString("ADMIN_PASSWORD", envString("ADMIN_PANEL_PASSWORD", "")),
 		MaxUploadMB:             envInt("MAX_UPLOAD_MB", 25),

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ZALUPA228",
+  "productName": "FideChat",
   "version": "0.1.0",
   "identifier": "ru.zalupa228.desktop",
   "build": {
@@ -17,8 +17,8 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
-    "publisher": "ZALUPA228",
-    "shortDescription": "ZALUPA228 — голосовой чат",
+    "publisher": "FideChat",
+    "shortDescription": "FideChat — голосовой чат",
     "resources": {
       "gen/selfhost/z228-selfhost.exe": "selfhost/z228-selfhost.exe",
       "gen/selfhost/z228-linux-amd64": "selfhost/z228-linux-amd64",

@@ -61,9 +61,9 @@ jobs:
         with:
           projectPath: desktop
           tagName: ${{ github.ref_name }}
-          releaseName: ZALUPA228 Desktop __VERSION__
+          releaseName: FideChat Desktop __VERSION__
           releaseBody: |
-            Установщик для Windows 10/11 — файл `ZALUPA228_…_x64-setup.exe`.
+            Установщик для Windows 10/11 — файл `FideChat_…_x64-setup.exe`.
             Уже установленное приложение обновится само (спросит перед установкой).
 
             Чтобы установить z228 на свой VPS, откройте «Установить свой сервер» на экране подключения.

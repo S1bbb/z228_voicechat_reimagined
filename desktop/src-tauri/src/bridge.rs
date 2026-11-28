@@ -85,7 +85,7 @@ pub fn emit_page(app: &AppHandle, detail: Value) {
 }
 
 pub fn notify(app: &AppHandle, body: &str) {
-    let _ = app.notification().builder().title("ZALUPA228").body(body).show();
+    let _ = app.notification().builder().title("FideChat").body(body).show();
 }
 
 // ---------- окна ----------
@@ -129,7 +129,7 @@ pub fn show_connect(app: &AppHandle, error: Option<(String, bool)>) {
     // окна создаём не из потока цикла событий: так безопаснее на Windows
     std::thread::spawn(move || {
         let r = WebviewWindowBuilder::new(&app2, "connect", WebviewUrl::App("connect.html".into()))
-            .title("ZALUPA228 — подключение")
+            .title("FideChat — подключение")
             .inner_size(480.0, 680.0)
             .resizable(false)
             .maximizable(false)
@@ -170,7 +170,7 @@ pub fn open_main(app: &AppHandle, key: Option<String>) {
     *state(app).origin.lock().unwrap() = Some(Origin { host: host.to_ascii_lowercase(), port, spki: cfg.spki.clone() });
     state(app).mismatch.store(false, Ordering::Relaxed);
     add_page_capability(app, &addr);
-    let title = cfg.name.clone().map(|n| format!("{n} — ZALUPA228")).unwrap_or_else(|| "ZALUPA228".into());
+    let title = cfg.name.as_deref().filter(|n| *n != "FideChat").map(|n| format!("{n} — FideChat")).unwrap_or_else(|| "FideChat".into());
 
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.set_title(&title);
@@ -533,7 +533,7 @@ pub fn run() {
                 },
                 move |name| {
                     let who = if name.is_empty() { "Активное окно".to_string() } else { name };
-                    notify(&h2, &format!("{who} запущено от администратора — горячие клавиши в нём не работают. Запустите ZALUPA228 тоже от администратора."));
+                    notify(&h2, &format!("{who} запущено от администратора — горячие клавиши в нём не работают. Запустите FideChat тоже от администратора."));
                     emit_page(&h2, json!({ "type": "hotkeys-blocked", "app": who }));
                 },
             );
@@ -571,7 +571,7 @@ pub fn run() {
                     if !c.tray_hint_shown {
                         c.tray_hint_shown = true;
                         let _ = config::save(&c);
-                        notify(app, "ZALUPA228 работает в трее. Голос и горячие клавиши продолжают работать. Выход — правой кнопкой по значку.");
+                        notify(app, "FideChat работает в трее. Голос и горячие клавиши продолжают работать. Выход — правой кнопкой по значку.");
                     }
                 }
                 ("connect", WindowEvent::CloseRequested { api, .. }) if state(app).selfhost_busy.load(Ordering::Acquire) => {
@@ -586,5 +586,5 @@ pub fn run() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("ZALUPA228");
+        .expect("FideChat");
 }

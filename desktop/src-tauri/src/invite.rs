@@ -73,7 +73,7 @@ pub fn parse(input: &str, fp_field: &str) -> Result<Invite, String> {
     } else if lower.starts_with("http://") {
         return Err("Нужен адрес с https:// — по HTTP приложение не подключается.".into());
     } else if lower.contains("://") {
-        return Err("Это не похоже на приглашение ZALUPA228 (ожидается z228://… или https://…).".into());
+        return Err("Это не похоже на приглашение FideChat (ожидается z228://… или https://…).".into());
     } else {
         format!("https://{raw}")
     };

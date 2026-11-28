@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ZALUPA228 — подключение</title>
+    <title>FideChat — подключение</title>
     <style>
       :root {
         --bg: #1e1f22;
@@ -194,7 +194,7 @@
     <main>
       <div class="head">
         <img src="logo.png" alt="" />
-        <div class="brand">ZALUPA228</div>
+        <div class="brand">FideChat</div>
         <h1 id="title">Подключение к серверу</h1>
         <p class="muted" id="subtitle">Вставьте строку-приглашение от администратора сервера.</p>
       </div>
@@ -252,7 +252,7 @@
 
       <section class="setup-fields" id="installResult" hidden>
         <p class="muted">Сохраните пароль. Он понадобится в «Настройки → Администрирование».</p>
-        <label>Пароль администратора z228<input id="newAdmin" readonly /></label>
+        <label>Пароль администратора FideChat<input id="newAdmin" readonly /></label>
         <label>Строка-приглашение<textarea id="newInvite" rows="2" readonly></textarea></label>
         <p class="muted">Для подключения откройте у провайдера TCP 3443. Для голоса и экрана откройте UDP и TCP 50000.</p>
         <div class="row">
@@ -278,7 +278,7 @@
 
       window.loadStatus = async function () {
         const st = await invoke("connect_status");
-        $("version").textContent = "ZALUPA228 Desktop " + st.version;
+        $("version").textContent = "FideChat Desktop " + st.version;
         if (setupMode) return;
         $("quit").textContent = st.hasMain && !st.error ? "Отмена" : "Выход";
         $("title").textContent = "Подключение к серверу";
@@ -397,7 +397,7 @@
         });
         $("sshFields").disabled = $("installGo").disabled = $("setupBack").disabled = true;
         $("installStatus").hidden = false;
-        $("installStatus").textContent = verified ? "Загружаю и запускаю z228 на VPS. Это может занять несколько минут…" : "Получаю отпечаток SSH…";
+        $("installStatus").textContent = verified ? "Загружаю и запускаю FideChat на VPS. Это может занять несколько минут…" : "Получаю отпечаток SSH…";
         showError("");
         try {
           const result = await invoke("connect_selfhost", { request });
@@ -410,7 +410,7 @@
             $("installForm").hidden = true;
             $("installResult").hidden = false;
             $("title").textContent = "Сервер установлен";
-            $("subtitle").textContent = "z228 запущен на вашем VPS.";
+            $("subtitle").textContent = "FideChat запущен на вашем VPS.";
           }
         } catch (err) {
           setFingerprint("");

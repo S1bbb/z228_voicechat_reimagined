@@ -38,7 +38,7 @@ impl std::fmt::Display for CheckError {
                 "У сервера самоподписанный сертификат, а в строке нет отпечатка (fp). Скопируйте строку для десктопа в «Администрировании».",
             ),
             CheckError::Network(e) => write!(f, "Сервер недоступен: {e}"),
-            CheckError::NotZ228 => f.write_str("По этому адресу отвечает не ZALUPA228."),
+            CheckError::NotZ228 => f.write_str("По этому адресу отвечает другой сервис."),
         }
     }
 }
@@ -191,7 +191,7 @@ fn https_get(host: &str, port: u16, expected: Option<&str>, path: &str) -> Resul
     let conn = rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| CheckError::Network(e.to_string()))?;
     let mut tls = rustls::StreamOwned::new(conn, connect_tcp(host, port)?);
 
-    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}:{port}\r\nUser-Agent: ZALUPA228-Desktop\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+    let req = format!("GET {path} HTTP/1.0\r\nHost: {host}:{port}\r\nUser-Agent: FideChat-Desktop\r\nAccept: */*\r\nConnection: close\r\n\r\n");
     let tls_err = |e: std::io::Error| -> CheckError {
         let seen = verifier.seen.lock().unwrap().clone();
         match (&verifier.expected, seen) {
@@ -227,7 +227,8 @@ pub fn check(host: &str, port: u16, expected: Option<&str>) -> Result<ServerInfo
     }
     // сервер старой версии без /api/info — узнаём по заголовку страницы
     let (code, body) = https_get(host, port, expected, "/")?;
-    if code == 200 && String::from_utf8_lossy(&body).contains("<title>ZALUPA228") {
+    let html = String::from_utf8_lossy(&body);
+    if code == 200 && (html.contains("<title>FideChat") || html.contains("<title>ZALUPA228")) {
         return Ok(ServerInfo { name: None });
     }
     Err(CheckError::NotZ228)

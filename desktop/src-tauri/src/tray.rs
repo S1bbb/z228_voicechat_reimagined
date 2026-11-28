@@ -48,7 +48,7 @@ impl PageState {
     }
 
     pub fn tooltip(&self, server_name: &str) -> String {
-        let mut t = String::from("ZALUPA228");
+        let mut t = String::from("FideChat");
         if !self.in_voice {
             if !server_name.is_empty() {
                 t += &format!(" — {server_name}");
@@ -159,7 +159,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<(TrayIcon, TrayMenu)> {
     let icons = app.state::<crate::bridge::AppState>().icons.get(Look::Idle);
     let tray = TrayIconBuilder::with_id("main")
         .icon(icons)
-        .tooltip("ZALUPA228")
+        .tooltip("FideChat")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| crate::bridge::on_tray_menu(app, ev.id().as_ref()))

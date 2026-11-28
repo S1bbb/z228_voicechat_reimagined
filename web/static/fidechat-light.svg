@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="550" height="550" viewBox="-25 -25 550 550" role="img" aria-label="FideChat">
+  <defs>
+    <radialGradient id="lime" cx="33%" cy="36%" r="78%" fx="33%" fy="37%">
+      <stop offset="0" stop-color="#a3cf39"/>
+      <stop offset=".43" stop-color="#9fcd39"/>
+      <stop offset=".73" stop-color="#63b64c"/>
+      <stop offset="1" stop-color="#19a458"/>
+    </radialGradient>
+    <linearGradient id="greenInset" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#00944a"/>
+      <stop offset="1" stop-color="#0a9544"/>
+    </linearGradient>
+    <radialGradient id="jade" cx="55%" cy="37%" r="69%" fx="66%" fy="40%">
+      <stop offset="0" stop-color="#70bba2"/>
+      <stop offset=".48" stop-color="#5eb79c"/>
+      <stop offset=".82" stop-color="#37b49b"/>
+      <stop offset="1" stop-color="#0da590"/>
+    </radialGradient>
+    <linearGradient id="jadeInset" x1="24%" y1="0" x2="76%" y2="100%">
+      <stop stop-color="#008367"/>
+      <stop offset="1" stop-color="#008c76"/>
+    </linearGradient>
+    <radialGradient id="ocean" cx="55%" cy="67%" r="60%" fx="52%" fy="74%">
+      <stop offset="0" stop-color="#48b3bd"/>
+      <stop offset=".46" stop-color="#20a5b7"/>
+      <stop offset=".78" stop-color="#0580a6"/>
+      <stop offset="1" stop-color="#007597"/>
+    </radialGradient>
+    <linearGradient id="oceanInset" x1="0" y1="0" x2="58%" y2="100%">
+      <stop stop-color="#006a7a"/>
+      <stop offset="1" stop-color="#005269"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#lime)" d="M70 261C34 262 15 224 6 173C-2 126-5 83 12 57C29 33 54 28 85 30C132 33 184 55 230 76C255 88 278 105 285 121C290 132 282 135 274 132C251 125 221 109 188 109C153 107 127 114 110 132C96 149 90 177 91 207C91 230 98 250 86 257C82 259 76 261 70 261Z"/>
+  <path fill="url(#greenInset)" d="M100 145C113 106 144 74 180 73C206 71 232 78 253 92C268 101 280 112 285 121C290 134 280 135 265 130C241 121 216 109 188 109C151 107 120 119 100 145Z"/>
+  <path fill="none" stroke="#d7e972" stroke-opacity=".75" stroke-width="2.4" stroke-linecap="round" d="M103 138C117 104 142 80 171 75"/>
+  <path fill="url(#jade)" d="M285 48C284 22 307 8 333 8C369 6 412 23 450 42C484 60 502 81 500 112C498 147 476 177 442 207C405 240 360 270 315 284C302 288 294 285 296 278C299 268 317 256 329 245C360 218 381 179 383 147C385 117 360 92 321 72C299 61 285 56 285 48Z"/>
+  <path fill="url(#jadeInset)" d="M377 115C391 129 404 153 406 177C412 214 390 246 358 267C338 278 316 286 305 286C298 286 294 282 296 278C300 269 316 257 328 247C356 222 376 188 382 156C384 143 384 129 377 115Z"/>
+  <path fill="none" stroke="#8bd5b6" stroke-opacity=".65" stroke-width="2.2" stroke-linecap="round" d="M379 119C395 138 404 159 406 176"/>
+  <path fill="url(#ocean)" d="M132 238C136 223 142 217 148 223C155 231 155 254 157 266C167 322 201 361 244 373C275 370 303 353 331 336C343 328 349 325 356 331C375 345 376 369 361 394C346 419 319 441 295 459C266 481 239 493 218 492C194 492 176 476 163 452C141 411 130 356 128 305C126 277 127 253 132 238Z"/>
+  <path fill="url(#oceanInset)" d="M132 238C137 222 142 215 148 223C154 230 155 254 157 266C166 320 198 360 244 373C214 382 180 376 158 353C139 333 129 305 127 282C126 264 128 249 132 238Z"/>
+  <path fill="none" stroke="#66bfd0" stroke-opacity=".75" stroke-width="2.4" stroke-linecap="round" d="M129 291C135 345 178 385 241 374"/>
+</svg>

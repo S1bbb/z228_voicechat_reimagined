@@ -1,7 +1,7 @@
 {
-  "name": "ZALUPA228",
-  "short_name": "ZALUPA228",
-  "description": "Голосовой чат: кто не с нами - сосите хуй",
+  "name": "FideChat",
+  "short_name": "FideChat",
+  "description": "Самохостный голосовой чат",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

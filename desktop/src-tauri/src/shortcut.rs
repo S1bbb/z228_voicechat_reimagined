@@ -1,8 +1,8 @@
-//! Ярлык ZALUPA228 на рабочем столе: предлагаем при первом запуске и даём создать в настройках.
+//! Ярлык FideChat на рабочем столе: предлагаем при первом запуске и даём создать в настройках.
 
 use std::path::PathBuf;
 
-const NAME: &str = "ZALUPA228.lnk";
+const NAME: &str = "FideChat.lnk";
 
 /// Путь к ярлыку на рабочем столе (с учётом перенесённой папки «Рабочий стол», OneDrive и т.п.).
 pub fn desktop_path() -> Option<PathBuf> {
@@ -63,7 +63,7 @@ mod win {
                     link.SetWorkingDirectory(PCWSTR(dir_w.as_ptr()))?;
                 }
                 link.SetIconLocation(PCWSTR(exe_w.as_ptr()), 0)?;
-                link.SetDescription(&HSTRING::from("ZALUPA228 — голосовой чат"))?;
+                link.SetDescription(&HSTRING::from("FideChat — голосовой чат"))?;
                 let file: IPersistFile = link.cast()?;
                 file.Save(&HSTRING::from(lnk.as_os_str()), true)?;
                 Ok(())
