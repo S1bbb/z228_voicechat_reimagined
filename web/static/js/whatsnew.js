@@ -7,6 +7,24 @@ const SEEN_KEY = "z228.seenNews";
 
 export const NEWS = [
   {
+    id: "2026-11-29b",
+    title: "Обновлённые настройки",
+    items: [
+      { icon: "gear", color: "#22d3ee", title: "Меню настроек", text: "Настройки приложения и сервера открываются в отдельных вкладках. Для выхода из чата и из админки нужно подтверждение." },
+      { icon: "folder", color: "#8fd19a", title: "Управление каналами", text: "Создавайте папки в разделе «Сервер → Каналы». Действия с папкой или каналом доступны через меню рядом с названием." },
+      { icon: "eye", color: "#f2b33d", title: "Видимость меток", text: "Выберите обязательную роль и каналы, доступ к которым нужен, чтобы увидеть метку рядом с папкой." },
+    ],
+  },
+  {
+    id: "2026-11-29a",
+    title: "Папки и права на создание",
+    subtitle: "Распределяйте каналы по папкам и выдавайте доступ по ролям",
+    items: [
+      { icon: "folder", color: "#22d3ee", title: "Папки каналов", text: "Текстовые и голосовые каналы можно собрать в одной папке. Метки ролей рядом с названием показывают, у кого есть доступ." },
+      { icon: "gear", color: "#a78bfa", title: "Права ролей", text: "В разделе «Роли и права» можно разрешить создавать папки, каналы и цветные метки по отдельности." },
+    ],
+  },
+  {
     id: "2026-11-28b",
     title: "Каналы, вложения и приглашения",
     subtitle: "Создавайте каналы и приглашайте друзей в голос из личных сообщений",
@@ -152,7 +170,7 @@ export function showWhatsNew(list = NEWS.slice(0, 1)) {
       "div.whatsnew-hero",
       null,
       h("div.whatsnew-dots", { "aria-hidden": "true" }, ...Array.from({ length: 14 }, (_, i) => h("i", { style: `--i:${i}` }))),
-      h("img.whatsnew-logo", { src: "/logo.png", alt: "" }),
+      h("img.whatsnew-logo.brand-logo", { src: document.documentElement.dataset.theme === "light" ? "/fidechat-light.svg" : "/fidechat-dark.svg", alt: "" }),
       h("div.whatsnew-kicker", null, "Что нового"),
       h("h2", null, top.title),
       top.subtitle ? h("p", null, top.subtitle) : null

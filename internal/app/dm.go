@@ -22,7 +22,7 @@ func (h *Hub) broadcastIn(channelID int64, typ string, payload map[string]any, e
 	if err != nil {
 		return
 	}
-	if ch.Kind == "text" && ch.Access == nil {
+	if ch.Kind == "text" && ch.Access == nil && ch.FolderAccess == nil {
 		h.broadcast(typ, payload, except)
 		return
 	}

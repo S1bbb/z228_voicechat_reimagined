@@ -219,7 +219,7 @@ func (h *Hub) canDownload(ctx context.Context, url, token string) bool {
 	}
 	for _, binding := range bindings {
 		ch, err := h.opts.Store.Channel(ctx, binding.ChannelID)
-		if err == nil && (ch.Kind == "text" && ch.Access == nil || viewer != nil && h.canSee(ctx, viewer, ch)) {
+		if err == nil && (ch.Kind == "text" && ch.Access == nil && ch.FolderAccess == nil || viewer != nil && h.canSee(ctx, viewer, ch)) {
 			return true
 		}
 	}

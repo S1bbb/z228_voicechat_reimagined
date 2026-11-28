@@ -45,12 +45,13 @@ type Options struct {
 }
 
 type Hub struct {
-	opts          Options
-	featureMu     sync.Mutex
-	uploadLimit   atomic.Int64
-	accountMu     sync.RWMutex
-	passwordSlots chan struct{}
-	oauth         *gitLabOAuth
+	opts                    Options
+	featureMu               sync.Mutex
+	uploadLimit             atomic.Int64
+	channelCreateRestricted atomic.Bool
+	accountMu               sync.RWMutex
+	passwordSlots           chan struct{}
+	oauth                   *gitLabOAuth
 
 	mu       sync.Mutex
 	sessions map[string]*session // по id сессии
@@ -71,6 +72,7 @@ func (h *Hub) SetCertSPKI(pin string) {
 func NewHub(opts Options) *Hub {
 	h := &Hub{opts: opts, sessions: map[string]*session{}, byNick: map[string]*session{}, mutedBy: map[string]bool{}, guard: newGuard(), ai: newAIState()}
 	h.loadUploadLimit()
+	h.loadChannelCreatePolicy()
 	h.passwordSlots = make(chan struct{}, 4)
 	h.oauth = newGitLabOAuth(opts.GitLabOAuth)
 	go h.voiceTouchLoop()
@@ -141,7 +143,10 @@ type inMsg struct {
 	SessionID       string                   `json:"sessionId"`
 	JoinID          string                   `json:"joinId"`
 	Keys            []string                 `json:"keys"`
+	RequiredRoleID  int64                    `json:"requiredRoleId"`
+	ChannelIDs      []int64                  `json:"channelIds"`
 	RoleIDs         []int64                  `json:"roleIds"`
+	FolderID        int64                    `json:"folderId"`
 	Rtt             *float64                 `json:"rtt"`
 	Loss            *float64                 `json:"loss"`
 	Jitter          *float64                 `json:"jitter"`
@@ -451,26 +456,31 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	users := h.usersLocked()
 	isAdmin := s.admin
 	h.mu.Unlock()
+	folders, _ := h.opts.Store.Folders(ctx)
+	visible := h.visibleChannels(ctx, s, channels)
 	ready := map[string]any{
-		"sessionId":      s.id,
-		"nickname":       nick,
-		"admin":          isAdmin,
-		"server":         map[string]any{"name": h.opts.ServerName, "slogan": h.opts.ServerSlogan},
-		"channels":       h.visibleChannels(ctx, s, channels),
-		"users":          h.visiblePresence(ctx, s, users, channels),
-		"maxUploadBytes": h.uploadLimit.Load(),
-		"mediaToken":     s.mediaToken,
-		"avatars":        avatars,
-		"roles":          roles,
-		"userRoles":      userRoles,
-		"members":        members,
-		"dms":            dms,
-		"bot":            botNick,
-		"perms":          allPerms,
+		"sessionId":               s.id,
+		"nickname":                nick,
+		"admin":                   isAdmin,
+		"server":                  map[string]any{"name": h.opts.ServerName, "slogan": h.opts.ServerSlogan},
+		"channels":                visible,
+		"folders":                 h.visibleChannels(ctx, s, folders),
+		"users":                   h.visiblePresence(ctx, s, users, channels),
+		"maxUploadBytes":          h.uploadLimit.Load(),
+		"channelCreateRestricted": h.channelCreateRestricted.Load(),
+		"mediaToken":              s.mediaToken,
+		"avatars":                 avatars,
+		"roles":                   roles,
+		"userRoles":               userRoles,
+		"members":                 members,
+		"dms":                     dms,
+		"bot":                     botNick,
+		"perms":                   allPerms,
 	}
 	if !login.oauth {
 		ready["accountToken"] = login.token
 	}
+	h.addLabelVisibility(s, ready, roles, userRoles, visible)
 	s.send("ready", ready)
 	log.Printf("+ %s", nick)
 	h.broadcastPresence()
@@ -568,9 +578,20 @@ func (h *Hub) broadcastChannels() {
 		log.Printf("channels: %v", err)
 		return
 	}
+	folders, err := h.opts.Store.Folders(ctx)
+	if err != nil {
+		log.Printf("folders: %v", err)
+		return
+	}
+	roles, assignments, err := h.opts.Store.Roles(ctx)
+	if err != nil {
+		log.Printf("label visibility: %v", err)
+	}
 	for _, s := range h.sessionList(nil) {
 		visible := h.visibleChannels(ctx, s, channels)
-		s.send("channels", map[string]any{"channels": visible})
+		payload := map[string]any{"channels": visible, "folders": h.visibleChannels(ctx, s, folders)}
+		h.addLabelVisibility(s, payload, roles, assignments, visible)
+		s.send("channels", payload)
 		h.mu.Lock()
 		peer, room := s.peer, s.voiceChannel
 		h.mu.Unlock()
@@ -908,20 +929,43 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.broadcastChannels()
 
 	case "channel-create":
+		if h.channelCreateRestricted.Load() && !h.canAny(s, PermCreateChannels, PermChannels) {
+			s.sendError("Недостаточно прав для создания канала.")
+			return
+		}
 		if !s.allow(4) {
 			s.sendError("Подождите немного перед созданием следующего канала.")
 			return
 		}
 		h.handleAdmin(s, m)
+	case "folder-create":
+		if !h.can(s, PermCreateFolders) {
+			s.sendError("Недостаточно прав для создания папки.")
+			return
+		}
+		if !s.allow(4) {
+			s.sendError("Подождите немного перед созданием следующей папки.")
+			return
+		}
+		h.handleFolders(s, m)
+	case "folder-rename", "folder-access", "folder-delete", "channel-folder":
+		if !h.can(s, PermAdmin) {
+			s.sendError("Управлять папками может администратор.")
+			return
+		}
+		h.handleFolders(s, m)
 	case "channel-access", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "move-voice",
-		"upload-limit-set", "gitlab-settings", "gitlab-save", "account-password-set",
-		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "backup-download",
+		"upload-limit-set", "gitlab-settings", "gitlab-save", "account-password-set", "channel-create-policy",
+		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "role-label-visibility", "backup-download",
 		"ban", "unban", "bans", "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":
 		if !h.can(s, cmdPerm[m.Type]) {
 			s.sendError("Недостаточно прав.")
 			return
 		}
 		switch m.Type {
+		case "channel-create-policy":
+			h.setChannelCreatePolicy(s, m.Value)
+			return
 		case "channel-access":
 			h.setChannelAccess(s, m)
 			return

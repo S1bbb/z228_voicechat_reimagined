@@ -21,11 +21,13 @@ var (
 )
 
 type Channel struct {
-	ID       int64         `json:"id"`
-	Kind     string        `json:"kind"` // "text" | "voice"
-	Name     string        `json:"name"`
-	Position int           `json:"position"`
-	Access   *ChannelRules `json:"access,omitempty"`
+	ID           int64         `json:"id"`
+	Kind         string        `json:"kind"` // "text" | "voice"
+	Name         string        `json:"name"`
+	Position     int           `json:"position"`
+	Access       *ChannelRules `json:"access,omitempty"`
+	FolderID     int64         `json:"folderId,omitempty"`
+	FolderAccess *ChannelRules `json:"-"`
 }
 
 type Attachment struct {
@@ -265,28 +267,36 @@ func (s *Store) DeleteInvite(ctx context.Context, code string) error {
 // ---------- roles ----------
 
 type Role struct {
-	ID       int64    `json:"id"`
-	Name     string   `json:"name"`
-	Color    string   `json:"color"`
-	Position int      `json:"position"`
-	Perms    []string `json:"perms"`
+	ID              int64            `json:"id"`
+	Name            string           `json:"name"`
+	Color           string           `json:"color"`
+	Position        int              `json:"position"`
+	Perms           []string         `json:"perms"`
+	LabelVisibility *LabelVisibility `json:"-"`
 }
 
 // Roles — роли по порядку и кому какая назначена (ник в нижнем регистре -> id роли).
 func (s *Store) Roles(ctx context.Context) ([]Role, map[string]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, color, position, perms FROM roles ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, color, position, perms, label_visibility FROM roles ORDER BY position, id`)
 	if err != nil {
 		return nil, nil, err
 	}
 	roles := []Role{}
 	for rows.Next() {
 		var r Role
-		var perms string
-		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Position, &perms); err != nil {
+		var perms, visibility string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Position, &perms, &visibility); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
 		r.Perms = splitPerms(perms)
+		if visibility != "" {
+			r.LabelVisibility = &LabelVisibility{}
+			if err := json.Unmarshal([]byte(visibility), r.LabelVisibility); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+		}
 		roles = append(roles, r)
 	}
 	rows.Close()
@@ -393,7 +403,18 @@ func (s *Store) SetAvatar(ctx context.Context, nick, url string) error {
 
 func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 	// личные каналы (kind='dm') в общий список не попадают
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, name, position, access FROM channels WHERE kind IN ('text','voice') ORDER BY kind DESC, position, id`)
+	return s.listChannels(ctx, `WHERE c.kind IN ('text','voice') ORDER BY c.kind DESC, c.position, c.id`)
+}
+
+func (s *Store) Folders(ctx context.Context) ([]Channel, error) {
+	return s.listChannels(ctx, `WHERE c.kind='folder' ORDER BY c.position, c.id`)
+}
+
+const channelSelect = `SELECT c.id,c.kind,c.name,c.position,c.access,COALESCE(c.folder_id,0),COALESCE(f.access,'')
+ FROM channels c LEFT JOIN channels f ON f.id=c.folder_id `
+
+func (s *Store) listChannels(ctx context.Context, suffix string) ([]Channel, error) {
+	rows, err := s.db.QueryContext(ctx, channelSelect+suffix)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +431,7 @@ func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 }
 
 func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
-	c, err := scanChannel(s.db.QueryRowContext(ctx, `SELECT id, kind, name, position, access FROM channels WHERE id=?`, id))
+	c, err := scanChannel(s.db.QueryRowContext(ctx, channelSelect+`WHERE c.id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -449,39 +470,44 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 	return nil
 }
 
-// MoveChannel сдвигает канал на одну позицию вверх (dir<0) или вниз (dir>0) внутри своего типа.
+// MoveChannel сдвигает канал на одну позицию вверх (dir<0) или вниз (dir>0) внутри папки и своего типа.
 func (s *Store) MoveChannel(ctx context.Context, id int64, dir int) error {
-	chs, err := s.Channels(ctx)
-	if err != nil {
-		return err
-	}
-	target, err := s.Channel(ctx, id)
-	if err != nil {
-		return err
-	}
-	var same []Channel
-	idx := -1
-	for _, c := range chs {
-		if c.Kind != target.Kind {
-			continue
-		}
-		if c.ID == id {
-			idx = len(same)
-		}
-		same = append(same, c)
-	}
-	j := idx + dir
-	if idx < 0 || j < 0 || j >= len(same) {
-		return nil
-	}
-	same[idx], same[j] = same[j], same[idx]
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for i, c := range same {
-		if _, err := tx.ExecContext(ctx, `UPDATE channels SET position=? WHERE id=?`, i, c.ID); err != nil {
+	rows, err := tx.QueryContext(ctx, `SELECT c.id
+		FROM channels c JOIN channels target ON target.id=?
+		WHERE target.kind IN ('text','voice') AND c.kind=target.kind AND c.folder_id IS target.folder_id
+		ORDER BY c.position, c.id`, id)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	idx := -1
+	for rows.Next() {
+		var channelID int64
+		if err := rows.Scan(&channelID); err != nil {
+			rows.Close()
+			return err
+		}
+		if channelID == id {
+			idx = len(ids)
+		}
+		ids = append(ids, channelID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	j := idx + dir
+	if idx < 0 || j < 0 || j >= len(ids) || j == idx {
+		return nil
+	}
+	ids[idx], ids[j] = ids[j], ids[idx]
+	for position, channelID := range ids {
+		if _, err := tx.ExecContext(ctx, `UPDATE channels SET position=? WHERE id=?`, position, channelID); err != nil {
 			return err
 		}
 	}

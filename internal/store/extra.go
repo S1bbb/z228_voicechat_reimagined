@@ -46,7 +46,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"invites", "max_uses", "INTEGER NOT NULL DEFAULT 0"}, // 0 — без ограничения, 1 — разовый
 		{"invites", "expires_at", "INTEGER"},                  // NULL — бессрочный
 		{"roles", "perms", "TEXT NOT NULL DEFAULT ''"},        // права через запятую
+		{"roles", "label_visibility", "TEXT NOT NULL DEFAULT ''"},
 		{"channels", "access", "TEXT NOT NULL DEFAULT ''"},
+		{"channels", "folder_id", "INTEGER REFERENCES channels(id)"},
 		{"messages", "voice_invite", "INTEGER NOT NULL DEFAULT 0"},
 		{"messages", "source", "TEXT NOT NULL DEFAULT ''"},
 	}, msgExtraColumns...) {

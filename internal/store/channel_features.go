@@ -28,9 +28,15 @@ type ChannelRules struct {
 
 func scanChannel(row interface{ Scan(...any) error }) (Channel, error) {
 	var c Channel
-	var access string
-	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.Position, &access); err != nil {
+	var access, inherited string
+	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.Position, &access, &c.FolderID, &inherited); err != nil {
 		return c, err
+	}
+	if inherited != "" {
+		c.FolderAccess = &ChannelRules{}
+		if err := json.Unmarshal([]byte(inherited), c.FolderAccess); err != nil {
+			return c, err
+		}
 	}
 	if access != "" {
 		c.Access = &ChannelRules{}
@@ -50,13 +56,37 @@ func (s *Store) SetChannelRules(ctx context.Context, id int64, rules *ChannelRul
 		}
 		access = string(b)
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE channels SET access=? WHERE id=? AND kind IN ('text','voice')`, access, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE channels SET access=? WHERE id=? AND kind IN ('text','voice','folder')`, access, id)
 	if err == nil {
 		if count, _ := res.RowsAffected(); count == 0 {
 			return ErrNotFound
 		}
 	}
 	return err
+}
+
+func (s *Store) SetChannelFolder(ctx context.Context, channelID, folderID int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE channels SET folder_id=NULLIF(?,0) WHERE id=? AND kind IN ('text','voice')
+	AND (?=0 OR EXISTS(SELECT 1 FROM channels WHERE id=? AND kind='folder'))`, folderID, channelID, folderID, folderID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteEmptyFolder(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM channels WHERE id=? AND kind='folder'
+	AND NOT EXISTS(SELECT 1 FROM channels WHERE folder_id=?)`, id, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrForbidden
+	}
+	return nil
 }
 
 func (s *Store) ChannelRole(ctx context.Context, nick string) (id int64, perms []string, err error) {
@@ -137,4 +167,28 @@ func (s *Store) RecordGitLab(ctx context.Context, event string, room int64, text
 	}
 	msg, err := s.Message(ctx, id)
 	return msg, err == nil, err
+}
+
+type LabelVisibility struct {
+	RoleID     int64   `json:"roleId"`
+	ChannelIDs []int64 `json:"channelIds"`
+}
+
+func (s *Store) SetLabelVisibility(ctx context.Context, id int64, rule *LabelVisibility) error {
+	value := ""
+	if rule != nil {
+		raw, err := json.Marshal(rule)
+		if err != nil {
+			return err
+		}
+		value = string(raw)
+	}
+	res, err := s.db.ExecContext(ctx, "UPDATE roles SET label_visibility=? WHERE id=?", value, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
