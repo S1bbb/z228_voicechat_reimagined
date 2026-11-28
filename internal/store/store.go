@@ -21,10 +21,13 @@ var (
 )
 
 type Channel struct {
-	ID       int64  `json:"id"`
-	Kind     string `json:"kind"` // "text" | "voice"
-	Name     string `json:"name"`
-	Position int    `json:"position"`
+	ID           int64         `json:"id"`
+	Kind         string        `json:"kind"` // "text" | "voice"
+	Name         string        `json:"name"`
+	Position     int           `json:"position"`
+	Access       *ChannelRules `json:"access,omitempty"`
+	FolderID     int64         `json:"folderId,omitempty"`
+	FolderAccess *ChannelRules `json:"-"`
 }
 
 type Attachment struct {
@@ -262,28 +265,36 @@ func (s *Store) DeleteInvite(ctx context.Context, code string) error {
 // ---------- roles ----------
 
 type Role struct {
-	ID       int64    `json:"id"`
-	Name     string   `json:"name"`
-	Color    string   `json:"color"`
-	Position int      `json:"position"`
-	Perms    []string `json:"perms"`
+	ID              int64            `json:"id"`
+	Name            string           `json:"name"`
+	Color           string           `json:"color"`
+	Position        int              `json:"position"`
+	Perms           []string         `json:"perms"`
+	LabelVisibility *LabelVisibility `json:"-"`
 }
 
 // Roles — роли по порядку и кому какая назначена (ник в нижнем регистре -> id роли).
 func (s *Store) Roles(ctx context.Context) ([]Role, map[string]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, color, position, perms FROM roles ORDER BY position, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, color, position, perms, label_visibility FROM roles ORDER BY position, id`)
 	if err != nil {
 		return nil, nil, err
 	}
 	roles := []Role{}
 	for rows.Next() {
 		var r Role
-		var perms string
-		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Position, &perms); err != nil {
+		var perms, visibility string
+		if err := rows.Scan(&r.ID, &r.Name, &r.Color, &r.Position, &perms, &visibility); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
 		r.Perms = splitPerms(perms)
+		if visibility != "" {
+			r.LabelVisibility = &LabelVisibility{}
+			if err := json.Unmarshal([]byte(visibility), r.LabelVisibility); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+		}
 		roles = append(roles, r)
 	}
 	rows.Close()
@@ -390,15 +401,26 @@ func (s *Store) SetAvatar(ctx context.Context, nick, url string) error {
 
 func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 	// личные каналы (kind='dm') в общий список не попадают
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, name, position FROM channels WHERE kind IN ('text','voice') ORDER BY kind DESC, position, id`)
+	return s.listChannels(ctx, `WHERE c.kind IN ('text','voice') ORDER BY c.kind DESC, c.position, c.id`)
+}
+
+func (s *Store) Folders(ctx context.Context) ([]Channel, error) {
+	return s.listChannels(ctx, `WHERE c.kind='folder' ORDER BY c.position, c.id`)
+}
+
+const channelSelect = `SELECT c.id,c.kind,c.name,c.position,c.access,COALESCE(c.folder_id,0),COALESCE(f.access,'')
+ FROM channels c LEFT JOIN channels f ON f.id=c.folder_id `
+
+func (s *Store) listChannels(ctx context.Context, suffix string) ([]Channel, error) {
+	rows, err := s.db.QueryContext(ctx, channelSelect+suffix)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Channel{}
 	for rows.Next() {
-		var c Channel
-		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.Position); err != nil {
+		c, err := scanChannel(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -407,9 +429,7 @@ func (s *Store) Channels(ctx context.Context) ([]Channel, error) {
 }
 
 func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
-	var c Channel
-	err := s.db.QueryRowContext(ctx, `SELECT id, kind, name, position FROM channels WHERE id=?`, id).
-		Scan(&c.ID, &c.Kind, &c.Name, &c.Position)
+	c, err := scanChannel(s.db.QueryRowContext(ctx, channelSelect+`WHERE c.id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -417,15 +437,13 @@ func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
 }
 
 func (s *Store) CreateChannel(ctx context.Context, kind, name string) (Channel, error) {
-	var pos int
-	_ = s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(position),0)+1 FROM channels WHERE kind=?`, kind).Scan(&pos)
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO channels(kind,name,position,created_at) VALUES(?,?,?,?)`, kind, name, pos, nowMs())
+		`INSERT INTO channels(kind,name,position,created_at) SELECT ?,?,COALESCE(MAX(position),0)+1,? FROM channels WHERE kind=?`, kind, name, nowMs(), kind)
 	if err != nil {
 		return Channel{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Channel{ID: id, Kind: kind, Name: name, Position: pos}, nil
+	return s.Channel(ctx, id)
 }
 
 func (s *Store) RenameChannel(ctx context.Context, id int64, name string) error {
@@ -495,7 +513,7 @@ const msgSelect = `
 SELECT m.id, m.channel_id, m.author, m.text, m.attachments, m.created_at, m.edited_at,
        r.id, r.author, r.text, m.pinned_at, m.pinned_by, m.embeds, m.poll
 FROM messages m
-LEFT JOIN messages r ON r.id = m.reply_to
+LEFT JOIN messages r ON r.id = m.reply_to AND r.channel_id = m.channel_id
 `
 
 func scanMessage(sc interface{ Scan(...any) error }) (Message, error) {

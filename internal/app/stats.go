@@ -84,7 +84,15 @@ func (h *Hub) sendVoiceStats(s *session, ttl int64) {
 	if ttl > 0 {
 		since = now - ttl*1000
 	}
-	st, err := h.opts.Store.VoiceStats(context.Background(), since, now, h.activeVoice())
+	ctx := context.Background()
+	channels, _ := h.opts.Store.Channels(ctx)
+	visible := map[int64]bool{}
+	for _, ch := range h.visibleChannels(ctx, s, channels) {
+		if ch.Kind == "voice" {
+			visible[ch.ID] = true
+		}
+	}
+	st, err := h.opts.Store.VoiceStats(ctx, since, now, h.activeVoice(), visible)
 	if err != nil {
 		log.Printf("статистика: %v", err)
 		s.sendError("Не удалось посчитать статистику.")

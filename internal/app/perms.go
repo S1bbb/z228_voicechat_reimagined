@@ -3,50 +3,57 @@ package app
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
 
 // Права ролей. Админ по паролю может всё; роль с правом "admin" — тоже.
 const (
-	PermAdmin    = "admin"    // всё: роли, ИИ, резервные копии и права ниже
-	PermAI       = "ai"       // звать ИИ (@ai, /ai)
-	PermMessages = "messages" // удалять чужие сообщения
-	PermMute     = "mute"     // мьют для всех, отключить от голоса, перетаскивать между каналами
-	PermKick     = "kick"     // выгонять и банить
-	PermChannels = "channels" // создавать, переименовывать, удалять каналы
-	PermInvites  = "invites"  // ключи доступа
+	PermAdmin          = "admin"    // всё: роли, ИИ, резервные копии и права ниже
+	PermAI             = "ai"       // звать ИИ (@ai, /ai)
+	PermMessages       = "messages" // удалять чужие сообщения
+	PermMute           = "mute"     // мьют для всех, отключить от голоса, перетаскивать между каналами
+	PermKick           = "kick"     // выгонять и банить
+	PermChannels       = "channels" // создавать, переименовывать, удалять каналы
+	PermInvites        = "invites"  // ключи доступа
+	PermCreateChannels = "create_channels"
+	PermCreateFolders  = "create_folders"
+	PermCreateLabels   = "create_labels" // создание ролей-меток без прав
 )
 
-var allPerms = []string{PermAdmin, PermAI, PermMessages, PermMute, PermKick, PermChannels, PermInvites}
+var allPerms = []string{PermAdmin, PermAI, PermMessages, PermMute, PermKick, PermChannels, PermInvites, PermCreateChannels, PermCreateFolders, PermCreateLabels}
 
 // cmdPerm — какое право нужно для команды управления.
 var cmdPerm = map[string]string{
-	"channel-create":   PermChannels,
-	"channel-rename":   PermChannels,
-	"channel-delete":   PermChannels,
-	"channel-move":     PermChannels,
-	"kick":             PermKick,
-	"ban":              PermKick,
-	"unban":            PermKick,
-	"bans":             PermKick,
-	"disconnect-voice": PermMute,
-	"server-mute":      PermMute,
-	"move-voice":       PermMute,
-	"invites":          PermInvites,
-	"invite-create":    PermInvites,
-	"invite-delete":    PermInvites,
-	"role-create":      PermAdmin,
-	"role-delete":      PermAdmin,
-	"role-move":        PermAdmin,
-	"role-assign":      PermAdmin,
-	"role-perms":       PermAdmin,
-	"backup-download":  PermAdmin,
-	"ai-settings":      PermAdmin,
-	"ai-config":        PermAdmin,
-	"ai-vision":        PermAdmin,
-	"ai-memory":        PermAdmin,
-	"ai-memory-delete": PermAdmin,
+	"channel-access":        PermChannels,
+	"channel-rename":        PermChannels,
+	"channel-delete":        PermChannels,
+	"channel-move":          PermChannels,
+	"kick":                  PermKick,
+	"ban":                   PermKick,
+	"unban":                 PermKick,
+	"bans":                  PermKick,
+	"disconnect-voice":      PermMute,
+	"server-mute":           PermMute,
+	"move-voice":            PermMute,
+	"invites":               PermInvites,
+	"invite-create":         PermInvites,
+	"invite-delete":         PermInvites,
+	"role-create":           PermCreateLabels,
+	"channel-create-policy": PermAdmin,
+	"role-delete":           PermAdmin,
+	"role-move":             PermAdmin,
+	"role-assign":           PermAdmin,
+	"role-label-visibility": PermAdmin,
+	"role-perms":            PermAdmin,
+	"backup-download":       PermAdmin,
+	"ai-settings":           PermAdmin,
+	"ai-config":             PermAdmin,
+	"ai-vision":             PermAdmin,
+	"ai-memory":             PermAdmin,
+	"ai-memory-delete":      PermAdmin,
+	"account-password-set":  PermAdmin,
 }
 
 func validPerms(in []string) []string {
@@ -64,11 +71,18 @@ func validPerms(in []string) []string {
 
 // can — есть ли у сессии право (админ по паролю или роль с этим правом / правом admin).
 func (h *Hub) can(s *session, perm string) bool {
+	return h.canAny(s, perm)
+}
+
+func (h *Hub) canAny(s *session, allowed ...string) bool {
 	h.mu.Lock()
-	admin, nick := s.admin, s.nickname
+	admin, verified, nick := s.admin, s.accountVerified, s.nickname
 	h.mu.Unlock()
 	if admin {
 		return true
+	}
+	if !verified {
+		return false
 	}
 	perms, err := h.opts.Store.PermsOf(context.Background(), nick)
 	if err != nil {
@@ -76,7 +90,7 @@ func (h *Hub) can(s *session, perm string) bool {
 		return false
 	}
 	for _, p := range perms {
-		if p == PermAdmin || p == perm {
+		if p == PermAdmin || slices.Contains(allowed, p) {
 			return true
 		}
 	}

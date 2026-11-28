@@ -11,56 +11,44 @@ import (
 // Личные сообщения: канал kind="dm" на двоих. В общий список каналов не попадает, сообщения
 // получают только его участники.
 
-// channelAccess — можно ли сессии читать и писать в текстовый канал. Для ЛС возвращает участников.
-func (h *Hub) channelAccess(ctx context.Context, s *session, id int64) (store.Channel, []string, bool) {
+func (h *Hub) channelAccess(ctx context.Context, s *session, id int64) (store.Channel, bool) {
 	ch, err := h.opts.Store.Channel(ctx, id)
+	return ch, err == nil && (ch.Kind == "text" || ch.Kind == "dm") && h.canSee(ctx, s, ch)
+}
+
+func (h *Hub) broadcastIn(channelID int64, typ string, payload map[string]any, except *session) {
+	ctx := context.Background()
+	ch, err := h.opts.Store.Channel(ctx, channelID)
 	if err != nil {
-		return ch, nil, false
+		return
 	}
-	switch ch.Kind {
-	case "text":
-		return ch, nil, true
-	case "dm":
-		mem, err := h.opts.Store.DMMembers(ctx, id)
-		if err != nil {
-			return ch, nil, false
-		}
-		me := strings.ToLower(s.nickname)
-		for _, n := range mem {
-			if n == me {
-				return ch, mem, true
-			}
-		}
-	}
-	return ch, nil, false
-}
-
-// dmMembersOf — участники ЛС или nil для обычного канала.
-func (h *Hub) dmMembersOf(ctx context.Context, channelID int64) []string {
-	mem, err := h.opts.Store.DMMembers(ctx, channelID)
-	if err != nil || len(mem) == 0 {
-		return nil
-	}
-	return mem
-}
-
-// broadcastIn рассылает событие канала: всем — для обычного канала, только участникам — для ЛС.
-func (h *Hub) broadcastIn(dmMembers []string, typ string, payload map[string]any, except *session) {
-	if dmMembers == nil {
+	if ch.Kind == "text" && ch.Access == nil && ch.FolderAccess == nil {
 		h.broadcast(typ, payload, except)
 		return
 	}
 	b := encode(typ, payload)
-	h.mu.Lock()
-	var list []*session
-	for _, n := range dmMembers {
-		if t := h.byNick[n]; t != nil && t != except {
-			list = append(list, t)
+	if ch.Kind == "dm" {
+		members, err := h.opts.Store.DMMembers(ctx, ch.ID)
+		if err != nil {
+			return
 		}
+		h.mu.Lock()
+		list := make([]*session, 0, len(members))
+		for _, n := range members {
+			if t := h.byNick[n]; t != nil && t != except {
+				list = append(list, t)
+			}
+		}
+		h.mu.Unlock()
+		for _, t := range list {
+			t.sendRaw(b)
+		}
+		return
 	}
-	h.mu.Unlock()
-	for _, t := range list {
-		t.sendRaw(b)
+	for _, t := range h.sessionList(except) {
+		if h.canSee(ctx, t, ch) {
+			t.sendRaw(b)
+		}
 	}
 }
 

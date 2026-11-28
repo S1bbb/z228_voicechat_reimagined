@@ -39,13 +39,16 @@ CREATE INDEX IF NOT EXISTS dm_members_nick ON dm_members(nick);
 `
 
 func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, schemaExtra+schemaStats+schemaMsgExtra); err != nil {
+	if _, err := s.db.ExecContext(ctx, schemaExtra+schemaStats+schemaMsgExtra+schemaChannelFeatures+schemaAccounts); err != nil {
 		return err
 	}
 	for _, c := range append([]struct{ table, column, def string }{
 		{"invites", "max_uses", "INTEGER NOT NULL DEFAULT 0"}, // 0 — без ограничения, 1 — разовый
 		{"invites", "expires_at", "INTEGER"},                  // NULL — бессрочный
 		{"roles", "perms", "TEXT NOT NULL DEFAULT ''"},        // права через запятую
+		{"roles", "label_visibility", "TEXT NOT NULL DEFAULT ''"},
+		{"channels", "access", "TEXT NOT NULL DEFAULT ''"},
+		{"channels", "folder_id", "INTEGER REFERENCES channels(id)"},
 	}, msgExtraColumns...) {
 		has, err := s.hasColumn(ctx, c.table, c.column)
 		if err != nil {
@@ -57,7 +60,10 @@ func (s *Store) migrate(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO attachment_channels(url,channel_id)
+		SELECT a.value->>'url',m.channel_id FROM messages m,json_each(m.attachments) a
+		WHERE a.type='object' AND a.value->>'url' LIKE '/uploads/%'`)
+	return err
 }
 
 func (s *Store) hasColumn(ctx context.Context, table, column string) (bool, error) {

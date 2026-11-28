@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -43,7 +44,11 @@ type Options struct {
 }
 
 type Hub struct {
-	opts Options
+	opts                    Options
+	featureMu               sync.Mutex
+	channelCreateRestricted atomic.Bool
+	accountMu               sync.RWMutex
+	passwordSlots           chan struct{}
 
 	mu       sync.Mutex
 	sessions map[string]*session // по id сессии
@@ -63,21 +68,26 @@ func (h *Hub) SetCertSPKI(pin string) {
 
 func NewHub(opts Options) *Hub {
 	h := &Hub{opts: opts, sessions: map[string]*session{}, byNick: map[string]*session{}, mutedBy: map[string]bool{}, guard: newGuard(), ai: newAIState()}
+	h.loadChannelCreatePolicy()
+	h.passwordSlots = make(chan struct{}, 4)
 	go h.voiceTouchLoop()
 	return h
 }
 
 type session struct {
-	hub      *Hub
-	id       string
-	clientID string
-	nickname string
-	conn     *websocket.Conn
-	out      chan []byte
-	done     chan struct{}
-	closing  chan struct{} // закрыть соединение, дописав очередь (отказ во входе, кик)
-	closeReq sync.Once
-	stopOnce sync.Once
+	hub             *Hub
+	id              string
+	clientID        string
+	nickname        string
+	mediaToken      string
+	accountToken    string
+	accountVerified bool
+	conn            *websocket.Conn
+	out             chan []byte
+	done            chan struct{}
+	closing         chan struct{} // закрыть соединение, дописав очередь (отказ во входе, кик)
+	closeReq        sync.Once
+	stopOnce        sync.Once
 
 	// под hub.mu
 	admin        bool
@@ -105,41 +115,47 @@ type session struct {
 }
 
 type inMsg struct {
-	Type        string                   `json:"type"`
-	Nickname    string                   `json:"nickname"`
-	ClientID    string                   `json:"clientId"`
-	Password    string                   `json:"password"`
-	AdminToken  string                   `json:"adminToken"`
-	ChannelID   int64                    `json:"channelId"`
-	Before      int64                    `json:"before"`
-	ID          int64                    `json:"id"`
-	Text        string                   `json:"text"`
-	ReplyTo     int64                    `json:"replyTo"`
-	Attachments []store.Attachment       `json:"attachments"`
-	Emoji       string                   `json:"emoji"`
-	Nonce       string                   `json:"nonce"`
-	Kind        string                   `json:"kind"`
-	Name        string                   `json:"name"`
-	Dir         int                      `json:"dir"`
-	SessionID   string                   `json:"sessionId"`
-	JoinID      string                   `json:"joinId"`
-	Keys        []string                 `json:"keys"`
-	Rtt         *float64                 `json:"rtt"`
-	Loss        *float64                 `json:"loss"`
-	Jitter      *float64                 `json:"jitter"`
-	Muted       *bool                    `json:"muted"`
-	Deafened    *bool                    `json:"deafened"`
-	Screen      *bool                    `json:"screen"`
-	Camera      *bool                    `json:"camera"`
-	Value       bool                     `json:"value"`
-	SDP         string                   `json:"sdp"`
-	Candidate   *webrtc.ICECandidateInit `json:"candidate"`
-	T           float64                  `json:"t"`
-	MaxUses     int                      `json:"maxUses"` // ключ: сколько людей могут войти (1 — разовый)
-	TTL         int64                    `json:"ttl"`     // ключ: срок действия, секунды (0 — бессрочный)
-	Option      int                      `json:"option"`  // опрос: номер варианта
-	URL         string                   `json:"url"`     // ИИ для картинок: адрес OpenAI-совместимого API
-	Model       string                   `json:"model"`
+	Type            string                   `json:"type"`
+	Nickname        string                   `json:"nickname"`
+	ClientID        string                   `json:"clientId"`
+	Password        string                   `json:"password"`
+	AccountPassword string                   `json:"accountPassword"`
+	AccountToken    string                   `json:"accountToken"`
+	AdminToken      string                   `json:"adminToken"`
+	ChannelID       int64                    `json:"channelId"`
+	Before          int64                    `json:"before"`
+	ID              int64                    `json:"id"`
+	Text            string                   `json:"text"`
+	ReplyTo         int64                    `json:"replyTo"`
+	Attachments     []store.Attachment       `json:"attachments"`
+	Emoji           string                   `json:"emoji"`
+	Nonce           string                   `json:"nonce"`
+	Kind            string                   `json:"kind"`
+	Name            string                   `json:"name"`
+	Dir             int                      `json:"dir"`
+	SessionID       string                   `json:"sessionId"`
+	JoinID          string                   `json:"joinId"`
+	Keys            []string                 `json:"keys"`
+	RequiredRoleID  int64                    `json:"requiredRoleId"`
+	ChannelIDs      []int64                  `json:"channelIds"`
+	RoleIDs         []int64                  `json:"roleIds"`
+	FolderID        int64                    `json:"folderId"`
+	Rtt             *float64                 `json:"rtt"`
+	Loss            *float64                 `json:"loss"`
+	Jitter          *float64                 `json:"jitter"`
+	Muted           *bool                    `json:"muted"`
+	Deafened        *bool                    `json:"deafened"`
+	Screen          *bool                    `json:"screen"`
+	Camera          *bool                    `json:"camera"`
+	Value           bool                     `json:"value"`
+	SDP             string                   `json:"sdp"`
+	Candidate       *webrtc.ICECandidateInit `json:"candidate"`
+	T               float64                  `json:"t"`
+	MaxUses         int                      `json:"maxUses"` // ключ: сколько людей могут войти (1 — разовый)
+	TTL             int64                    `json:"ttl"`     // ключ: срок действия, секунды (0 — бессрочный)
+	Option          int                      `json:"option"`  // опрос: номер варианта
+	URL             string                   `json:"url"`     // ИИ для картинок: адрес OpenAI-совместимого API
+	Model           string                   `json:"model"`
 }
 
 type userView struct {
@@ -171,7 +187,6 @@ func (s *session) qualityLocked() *quality {
 var upgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
-	CheckOrigin:     func(r *http.Request) bool { return true },
 }
 
 const (
@@ -338,18 +353,19 @@ func normalizeNick(n string) (string, bool) {
 func (h *Hub) register(s *session, m *inMsg) bool {
 	ctx := context.Background()
 	inviteCode := ""
-	nick, ok := normalizeNick(m.Nickname)
-	if !ok {
-		log.Printf("отказ входа (%s): плохой ник %q", s.conn.RemoteAddr(), m.Nickname)
-		s.send("hello-rejected", map[string]any{"reason": "nickname", "message": "Ник: от 1 до 32 символов, без < > (и не AI — так зовут бота)."})
-		return false
-	}
 	clientID := strings.TrimSpace(m.ClientID)
 	if len(clientID) < 8 || len(clientID) > 64 {
 		s.send("hello-rejected", map[string]any{"reason": "client", "message": "Некорректный clientId."})
 		return false
 	}
-	adminByToken := h.opts.AdminPassword != "" && hmac.Equal([]byte(m.AdminToken), []byte(h.adminToken(clientID)))
+	h.accountMu.RLock()
+	defer h.accountMu.RUnlock()
+	nick, token, message := h.accountLogin(ctx, s, m)
+	if message != "" {
+		s.send("hello-rejected", map[string]any{"reason": "account", "message": message})
+		return false
+	}
+	adminByToken := h.opts.AdminPassword != "" && hmac.Equal([]byte(m.AdminToken), []byte(h.adminToken(clientID, nick)))
 	if !adminByToken {
 		if banned, err := h.opts.Store.IsBanned(ctx, nick, clientID); err != nil || banned {
 			log.Printf("отказ входа (%s): %s забанен", s.ip, nick)
@@ -381,13 +397,21 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		}
 		inviteCode = code
 	}
+	if token == "" && m.AccountPassword != "" {
+		if _, err := h.opts.Store.Account(ctx, nick); err == nil {
+			token = randomHex(32)
+			if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
+				s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
+				return false
+			}
+		}
+	}
 
 	key := strings.ToLower(nick)
 	h.mu.Lock()
 	old := h.byNick[key]
-	if old != nil && old.clientID != clientID {
+	if old != nil && token == "" && (old.accountVerified || old.clientID != clientID) {
 		h.mu.Unlock()
-		log.Printf("отказ входа (%s): ник %q уже занят", s.conn.RemoteAddr(), nick)
 		s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
 		return false
 	}
@@ -395,15 +419,17 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	s.inviteCode = inviteCode
 	s.clientID = clientID
 	s.nickname = nick
-	s.admin = h.opts.AdminPassword != "" && hmac.Equal([]byte(m.AdminToken), []byte(h.adminToken(clientID)))
+	s.admin = adminByToken
+	s.accountToken = token
+	s.accountVerified = token != ""
 	s.serverMuted = h.mutedBy[key]
+	s.mediaToken = randomHex(24)
 	h.sessions[s.id] = s
 	h.byNick[key] = s
 	h.mu.Unlock()
 
 	if old != nil {
-		// Тот же браузер переподключился (обновил вкладку/открыл вторую) — старую сессию закрываем.
-		log.Printf("%s: вход из другой вкладки/окна того же браузера — старая сессия закрыта", nick)
+		log.Printf("%s: повторный вход в аккаунт — старая сессия закрыта", nick)
 		old.send("replaced", map[string]any{"message": "Вы подключились из другой вкладки."})
 		h.dropSession(old)
 	}
@@ -430,22 +456,30 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	users := h.usersLocked()
 	isAdmin := s.admin
 	h.mu.Unlock()
-	s.send("ready", map[string]any{
-		"sessionId":      s.id,
-		"nickname":       nick,
-		"admin":          isAdmin,
-		"server":         map[string]any{"name": h.opts.ServerName, "slogan": h.opts.ServerSlogan},
-		"channels":       channels,
-		"users":          users,
-		"maxUploadBytes": h.opts.MaxUploadBytes,
-		"avatars":        avatars,
-		"roles":          roles,
-		"userRoles":      userRoles,
-		"members":        members,
-		"dms":            dms,
-		"bot":            botNick,
-		"perms":          allPerms,
-	})
+	folders, _ := h.opts.Store.Folders(ctx)
+	visible := h.visibleChannels(ctx, s, channels)
+	ready := map[string]any{
+		"sessionId":               s.id,
+		"nickname":                nick,
+		"admin":                   isAdmin,
+		"server":                  map[string]any{"name": h.opts.ServerName, "slogan": h.opts.ServerSlogan},
+		"channels":                visible,
+		"folders":                 h.visibleChannels(ctx, s, folders),
+		"users":                   h.visiblePresence(ctx, s, users, channels),
+		"maxUploadBytes":          h.opts.MaxUploadBytes,
+		"channelCreateRestricted": h.channelCreateRestricted.Load(),
+		"mediaToken":              s.mediaToken,
+		"avatars":                 avatars,
+		"roles":                   roles,
+		"userRoles":               userRoles,
+		"members":                 members,
+		"dms":                     dms,
+		"bot":                     botNick,
+		"perms":                   allPerms,
+	}
+	ready["accountToken"] = token
+	h.addLabelVisibility(s, ready, roles, userRoles, visible)
+	s.send("ready", ready)
 	log.Printf("+ %s", nick)
 	h.broadcastPresence()
 	h.broadcast("member", map[string]any{"member": seen}, s)
@@ -499,9 +533,9 @@ func (h *Hub) unregister(s *session) {
 	}
 }
 
-func (h *Hub) adminToken(clientID string) string {
+func (h *Hub) adminToken(clientID, nick string) string {
 	mac := hmac.New(sha256.New, []byte(h.opts.AdminPassword))
-	mac.Write([]byte("z228-admin:" + clientID))
+	mac.Write([]byte("z228-admin:" + clientID + ":" + strings.ToLower(nick)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -519,33 +553,60 @@ func (h *Hub) usersLocked() []userView {
 
 func (h *Hub) broadcast(typ string, payload map[string]any, except *session) {
 	b := encode(typ, payload)
-	h.mu.Lock()
-	list := make([]*session, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		if s != except {
-			list = append(list, s)
-		}
-	}
-	h.mu.Unlock()
-	for _, s := range list {
+	for _, s := range h.sessionList(except) {
 		s.sendRaw(b)
 	}
 }
 
 func (h *Hub) broadcastPresence() {
+	ctx := context.Background()
+	channels, _ := h.opts.Store.Channels(ctx)
 	h.mu.Lock()
 	users := h.usersLocked()
 	h.mu.Unlock()
-	h.broadcast("presence", map[string]any{"users": users}, nil)
+	for _, s := range h.sessionList(nil) {
+		s.send("presence", map[string]any{"users": h.visiblePresence(ctx, s, users, channels)})
+	}
 }
 
 func (h *Hub) broadcastChannels() {
-	channels, err := h.opts.Store.Channels(context.Background())
+	ctx := context.Background()
+	channels, err := h.opts.Store.Channels(ctx)
 	if err != nil {
 		log.Printf("channels: %v", err)
 		return
 	}
-	h.broadcast("channels", map[string]any{"channels": channels}, nil)
+	folders, err := h.opts.Store.Folders(ctx)
+	if err != nil {
+		log.Printf("folders: %v", err)
+		return
+	}
+	roles, assignments, err := h.opts.Store.Roles(ctx)
+	if err != nil {
+		log.Printf("label visibility: %v", err)
+	}
+	for _, s := range h.sessionList(nil) {
+		visible := h.visibleChannels(ctx, s, channels)
+		payload := map[string]any{"channels": visible, "folders": h.visibleChannels(ctx, s, folders)}
+		h.addLabelVisibility(s, payload, roles, assignments, visible)
+		s.send("channels", payload)
+		h.mu.Lock()
+		peer, room := s.peer, s.voiceChannel
+		h.mu.Unlock()
+		if peer != nil && !hasChannel(visible, room) {
+			peer.Close()
+		}
+	}
+	h.broadcastPresence()
+}
+
+func hasChannel(list []store.Channel, id int64) bool {
+	for _, ch := range list {
+		if ch.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // ---------- обработка сообщений ----------
@@ -573,9 +634,12 @@ func (h *Hub) handle(s *session, m *inMsg) {
 	switch m.Type {
 	case "ping":
 		s.send("pong", map[string]any{"t": m.T})
+	case "account-logout":
+		_ = st.DeleteAccountSession(ctx, s.accountToken)
+		s.closeAfterFlush()
 
 	case "history":
-		if _, _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
+		if _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
 			s.sendError("Канал не найден.")
 			return
 		}
@@ -592,13 +656,13 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			s.sendError("Слишком часто, подождите немного.")
 			return
 		}
-		_, dmMembers, ok := h.channelAccess(ctx, s, m.ChannelID)
+		_, ok := h.channelAccess(ctx, s, m.ChannelID)
 		if !ok {
 			s.sendError("Канал не найден.")
 			return
 		}
 		text := clampText(m.Text)
-		atts := h.validAttachments(m.Attachments)
+		atts := h.validAttachments(ctx, s, m.ChannelID, m.Attachments)
 		if strings.TrimSpace(text) == "" && len(atts) == 0 {
 			return
 		}
@@ -608,19 +672,27 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			s.sendError("Не удалось отправить сообщение.")
 			return
 		}
-		h.broadcastIn(dmMembers, "message", map[string]any{"message": msg, "nonce": m.Nonce, "from": s.id}, nil)
-		h.fetchEmbeds(msg, dmMembers)
-		h.maybeAI(s, msg, dmMembers)
+		h.broadcastIn(msg.ChannelID, "message", map[string]any{"message": msg, "nonce": m.Nonce, "from": s.id}, nil)
+		h.fetchEmbeds(msg)
+		h.maybeAI(s, msg)
 
 	case "edit":
+		orig, err := st.Message(ctx, m.ID)
+		if err != nil {
+			s.sendError("Сообщение не найдено.")
+			return
+		}
+		if _, ok := h.channelAccess(ctx, s, orig.ChannelID); !ok {
+			s.sendError("Сообщение не найдено.")
+			return
+		}
 		msg, err := st.EditMessage(ctx, m.ID, s.nickname, clampText(m.Text))
 		if err != nil {
 			s.sendError(storeErr(err, "Не удалось изменить сообщение."))
 			return
 		}
-		dmMembers := h.dmMembersOf(ctx, msg.ChannelID)
-		h.broadcastIn(dmMembers, "message-update", map[string]any{"message": msg}, nil)
-		h.fetchEmbeds(msg, dmMembers)
+		h.broadcastIn(msg.ChannelID, "message-update", map[string]any{"message": msg}, nil)
+		h.fetchEmbeds(msg)
 
 	case "delete":
 		orig, err := st.Message(ctx, m.ID)
@@ -628,15 +700,19 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			s.sendError(storeErr(err, "Не удалось удалить сообщение."))
 			return
 		}
-		dmMembers := h.dmMembersOf(ctx, orig.ChannelID)
+		ch, ok := h.channelAccess(ctx, s, orig.ChannelID)
+		if !ok {
+			s.sendError("Сообщение не найдено.")
+			return
+		}
 		// в ЛС чужие сообщения не удаляет никто; в каналах — модераторы с правом «Удалять сообщения»
-		force := dmMembers == nil && orig.Author != s.nickname && h.can(s, PermMessages)
+		force := ch.Kind != "dm" && orig.Author != s.nickname && h.can(s, PermMessages)
 		msg, err := st.DeleteMessage(ctx, m.ID, s.nickname, force)
 		if err != nil {
 			s.sendError(storeErr(err, "Не удалось удалить сообщение."))
 			return
 		}
-		h.broadcastIn(dmMembers, "message-delete", map[string]any{"id": msg.ID, "channelId": msg.ChannelID}, nil)
+		h.broadcastIn(msg.ChannelID, "message-delete", map[string]any{"id": msg.ID, "channelId": msg.ChannelID}, nil)
 
 	case "react":
 		emoji := strings.TrimSpace(m.Emoji)
@@ -648,7 +724,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			s.sendError(storeErr(err, "Не удалось поставить реакцию."))
 			return
 		}
-		_, dmMembers, ok := h.channelAccess(ctx, s, orig.ChannelID)
+		_, ok := h.channelAccess(ctx, s, orig.ChannelID)
 		if !ok {
 			s.sendError("Канал не найден.")
 			return
@@ -658,7 +734,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			s.sendError(storeErr(err, "Не удалось поставить реакцию."))
 			return
 		}
-		h.broadcastIn(dmMembers, "message-update", map[string]any{"message": msg}, nil)
+		h.broadcastIn(msg.ChannelID, "message-update", map[string]any{"message": msg}, nil)
 
 	case "set-avatar":
 		if !s.allow(2) {
@@ -670,7 +746,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			ok := uploadURL.MatchString(url) && strings.HasPrefix(mimeForExt(filepath.Ext(url)), "image/")
 			if ok {
 				_, err := os.Stat(filepath.Join(h.opts.UploadDir, filepath.Base(url)))
-				ok = err == nil
+				ok = err == nil && h.canAttach(ctx, s, url, 0)
 			}
 			if !ok {
 				s.sendError("Аватарка должна быть картинкой (PNG, JPG, GIF, WebP).")
@@ -716,8 +792,8 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.broadcast("quality", map[string]any{"userId": s.id, "quality": q}, nil)
 
 	case "typing":
-		if _, dmMembers, ok := h.channelAccess(ctx, s, m.ChannelID); ok {
-			h.broadcastIn(dmMembers, "typing", map[string]any{"channelId": m.ChannelID, "userId": s.id, "nickname": s.nickname}, s)
+		if _, ok := h.channelAccess(ctx, s, m.ChannelID); ok {
+			h.broadcastIn(m.ChannelID, "typing", map[string]any{"channelId": m.ChannelID, "userId": s.id, "nickname": s.nickname}, s)
 		}
 
 	case "dm-open":
@@ -834,24 +910,60 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.mu.Lock()
 		s.admin = true
 		h.mu.Unlock()
-		s.send("admin", map[string]any{"ok": true, "token": h.adminToken(s.clientID)})
-		h.broadcastPresence()
+		s.send("admin", map[string]any{"ok": true, "token": h.adminToken(s.clientID, s.nickname)})
+		h.broadcastChannels()
 
 	case "admin-logout":
 		h.mu.Lock()
 		s.admin = false
 		h.mu.Unlock()
 		s.send("admin", map[string]any{"ok": false})
-		h.broadcastPresence()
+		h.broadcastChannels()
 
-	case "channel-create", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "move-voice",
-		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "backup-download",
+	case "channel-create":
+		if h.channelCreateRestricted.Load() && !h.canAny(s, PermCreateChannels, PermChannels) {
+			s.sendError("Недостаточно прав для создания канала.")
+			return
+		}
+		if !s.allow(4) {
+			s.sendError("Подождите немного перед созданием следующего канала.")
+			return
+		}
+		h.handleAdmin(s, m)
+	case "folder-create":
+		if !h.can(s, PermCreateFolders) {
+			s.sendError("Недостаточно прав для создания папки.")
+			return
+		}
+		if !s.allow(4) {
+			s.sendError("Подождите немного перед созданием следующей папки.")
+			return
+		}
+		h.handleFolders(s, m)
+	case "folder-rename", "folder-access", "folder-delete", "channel-folder":
+		if !h.can(s, PermAdmin) {
+			s.sendError("Управлять папками может администратор.")
+			return
+		}
+		h.handleFolders(s, m)
+	case "channel-access", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "move-voice",
+		"account-password-set", "channel-create-policy",
+		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "role-label-visibility", "backup-download",
 		"ban", "unban", "bans", "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":
 		if !h.can(s, cmdPerm[m.Type]) {
 			s.sendError("Недостаточно прав.")
 			return
 		}
 		switch m.Type {
+		case "channel-create-policy":
+			h.setChannelCreatePolicy(s, m.Value)
+			return
+		case "channel-access":
+			h.setChannelAccess(s, m)
+			return
+		case "account-password-set":
+			h.resetAccountPassword(s, m)
+			return
 		case "ban", "unban", "bans":
 			h.handleBans(s, m)
 			return
@@ -879,8 +991,9 @@ func (h *Hub) handle(s *session, m *inMsg) {
 }
 
 func (h *Hub) voiceJoin(s *session, channelID int64, joinID string) {
-	ch, err := h.opts.Store.Channel(context.Background(), channelID)
-	if err != nil || ch.Kind != "voice" {
+	ctx := context.Background()
+	ch, err := h.opts.Store.Channel(ctx, channelID)
+	if err != nil || ch.Kind != "voice" || !h.canSee(ctx, s, ch) {
 		s.sendError("Голосовой канал не найден.")
 		return
 	}
@@ -941,6 +1054,10 @@ func (h *Hub) voiceJoin(s *session, channelID int64, joinID string) {
 	s.camera = false
 	h.mu.Unlock()
 	h.trackVoice(s, channelID)
+	if current, err := h.opts.Store.Channel(ctx, channelID); err != nil || !h.canSee(ctx, s, current) {
+		peer.Close()
+		return
+	}
 	h.broadcastPresence()
 }
 
@@ -954,13 +1071,17 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 			s.sendError("Укажите тип и название канала.")
 			return
 		}
-		if _, err := st.CreateChannel(ctx, m.Kind, name); err != nil {
+		ch, err := st.CreateChannel(ctx, m.Kind, name)
+		if err != nil {
 			s.sendError("Не удалось создать канал.")
 			return
 		}
+		h.broadcastChannels()
+		s.send("channel-created", map[string]any{"id": ch.ID, "kind": ch.Kind})
+		return
 	case "channel-rename":
 		ch, err := st.Channel(ctx, m.ID)
-		if err != nil {
+		if err != nil || (ch.Kind != "text" && ch.Kind != "voice") || !h.canSee(ctx, s, ch) {
 			s.sendError("Канал не найден.")
 			return
 		}
@@ -974,6 +1095,11 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 			return
 		}
 	case "channel-move":
+		ch, err := st.Channel(ctx, m.ID)
+		if err != nil || (ch.Kind != "text" && ch.Kind != "voice") || !h.canSee(ctx, s, ch) {
+			s.sendError("Канал не найден.")
+			return
+		}
 		if err := st.MoveChannel(ctx, m.ID, m.Dir); err != nil {
 			s.sendError("Не удалось переместить.")
 			return
@@ -992,7 +1118,7 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 				same++
 			}
 		}
-		if target.ID == 0 {
+		if target.ID == 0 || !h.canSee(ctx, s, target) {
 			s.sendError("Канал не найден.")
 			return
 		}
@@ -1027,7 +1153,7 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 	case "move-voice":
 		// перенести человека в другой голосовой канал: соединение переподключает сам клиент
 		ch, err := st.Channel(ctx, m.ID)
-		if err != nil || ch.Kind != "voice" {
+		if err != nil || ch.Kind != "voice" || !h.canSee(ctx, s, ch) {
 			s.sendError("Голосовой канал не найден.")
 			return
 		}
@@ -1035,7 +1161,7 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 		target := h.sessions[m.SessionID]
 		inVoice := target != nil && target.voiceChannel != 0
 		h.mu.Unlock()
-		if !inVoice {
+		if !inVoice || !h.canSee(ctx, target, ch) {
 			s.sendError("Человек не в голосовом канале.")
 			return
 		}
@@ -1113,7 +1239,7 @@ func channelName(name, _ string) string {
 
 var uploadURL = regexp.MustCompile(`^/uploads/[a-f0-9]{24}(\.[a-z0-9]{1,8})?$`)
 
-func (h *Hub) validAttachments(in []store.Attachment) []store.Attachment {
+func (h *Hub) validAttachments(ctx context.Context, s *session, channelID int64, in []store.Attachment) []store.Attachment {
 	out := []store.Attachment{}
 	for _, a := range in {
 		if len(out) >= 10 {
@@ -1123,7 +1249,7 @@ func (h *Hub) validAttachments(in []store.Attachment) []store.Attachment {
 			continue
 		}
 		fi, err := os.Stat(filepath.Join(h.opts.UploadDir, filepath.Base(a.URL)))
-		if err != nil || fi.IsDir() {
+		if err != nil || fi.IsDir() || !h.canAttach(ctx, s, a.URL, channelID) {
 			continue
 		}
 		name := filepath.Base(strings.ReplaceAll(a.Name, "\\", "/"))

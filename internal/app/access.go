@@ -220,7 +220,20 @@ func (h *Hub) handleRoles(s *session, m *inMsg) {
 			s.sendError("Укажите название роли.")
 			return
 		}
-		err = st.CreateRole(ctx, name, strings.ToLower(color), validPerms(m.Keys))
+		var perms []string
+		if h.can(s, PermAdmin) {
+			perms = validPerms(m.Keys)
+		} else if len(m.Keys) != 0 {
+			s.sendError("Назначать права новым ролям может администратор.")
+			return
+		} else if !s.allow(4) {
+			s.sendError("Подождите немного перед созданием следующей метки.")
+			return
+		}
+		err = st.CreateRole(ctx, name, strings.ToLower(color), perms)
+	case "role-label-visibility":
+		h.setLabelVisibility(s, m)
+		return
 	case "role-perms":
 		err = st.SetRolePerms(ctx, m.ID, validPerms(m.Keys))
 	case "role-delete":
@@ -245,4 +258,8 @@ func (h *Hub) handleRoles(s *session, m *inMsg) {
 		return
 	}
 	h.broadcast("roles", map[string]any{"roles": roles, "userRoles": userRoles}, nil)
+	h.broadcastChannels()
+	if m.Type == "role-create" {
+		s.send("role-created", nil)
+	}
 }

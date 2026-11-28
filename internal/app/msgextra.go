@@ -26,7 +26,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			s.sendError(storeErr(err, "Сообщение не найдено."))
 			return true
 		}
-		_, dmMembers, ok := h.channelAccess(ctx, s, orig.ChannelID)
+		_, ok := h.channelAccess(ctx, s, orig.ChannelID)
 		if !ok {
 			s.sendError("Канал не найден.")
 			return true
@@ -42,11 +42,11 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			s.sendError("Не удалось закрепить сообщение.")
 			return true
 		}
-		h.broadcastIn(dmMembers, "message-update", map[string]any{"message": msg}, nil)
-		h.broadcastIn(dmMembers, "pins-changed", map[string]any{"channelId": msg.ChannelID, "by": s.nickname, "pinned": m.Value, "id": msg.ID}, nil)
+		h.broadcastIn(msg.ChannelID, "message-update", map[string]any{"message": msg}, nil)
+		h.broadcastIn(msg.ChannelID, "pins-changed", map[string]any{"channelId": msg.ChannelID, "by": s.nickname, "pinned": m.Value, "id": msg.ID}, nil)
 
 	case "pins":
-		if _, _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
+		if _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
 			s.sendError("Канал не найден.")
 			return true
 		}
@@ -62,7 +62,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			s.sendError("Слишком часто, подождите немного.")
 			return true
 		}
-		_, dmMembers, ok := h.channelAccess(ctx, s, m.ChannelID)
+		_, ok := h.channelAccess(ctx, s, m.ChannelID)
 		if !ok {
 			s.sendError("Канал не найден.")
 			return true
@@ -76,7 +76,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			}
 			return true
 		}
-		h.broadcastIn(dmMembers, "message", map[string]any{"message": msg, "nonce": m.Nonce, "from": s.id}, nil)
+		h.broadcastIn(msg.ChannelID, "message", map[string]any{"message": msg, "nonce": m.Nonce, "from": s.id}, nil)
 
 	case "poll-vote":
 		if !s.allow(0.3) {
@@ -87,7 +87,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			s.sendError(storeErr(err, "Опрос не найден."))
 			return true
 		}
-		_, dmMembers, ok := h.channelAccess(ctx, s, orig.ChannelID)
+		_, ok := h.channelAccess(ctx, s, orig.ChannelID)
 		if !ok {
 			s.sendError("Канал не найден.")
 			return true
@@ -97,7 +97,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			s.sendError("Не удалось проголосовать.")
 			return true
 		}
-		h.broadcastIn(dmMembers, "message-update", map[string]any{"message": msg}, nil)
+		h.broadcastIn(msg.ChannelID, "message-update", map[string]any{"message": msg}, nil)
 
 	case "search":
 		if !s.allow(1) {
@@ -106,7 +106,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 		}
 		var chans []int64
 		if m.ChannelID != 0 {
-			if _, _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
+			if _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {
 				s.sendError("Канал не найден.")
 				return true
 			}
@@ -115,7 +115,7 @@ func (h *Hub) handleMsgExtra(s *session, m *inMsg) bool {
 			// везде, куда человек может заглянуть: текстовые каналы и его личные переписки
 			all, _ := st.Channels(ctx)
 			for _, c := range all {
-				if c.Kind == "text" {
+				if c.Kind == "text" && h.canSee(ctx, s, c) {
 					chans = append(chans, c.ID)
 				}
 			}

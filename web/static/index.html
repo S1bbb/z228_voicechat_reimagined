@@ -28,7 +28,11 @@
         <p class="muted" id="loginSubtitle">Как тебя называть?</p>
         <label class="field">
           <span>Ник</span>
-          <input id="loginNick" maxlength="32" required autofocus />
+          <input id="loginNick" autocomplete="username" maxlength="32" required autofocus />
+        </label>
+        <label class="field" id="loginAccountField" hidden>
+          <span>Пароль аккаунта</span>
+          <input id="loginAccountPassword" type="password" maxlength="256" autocomplete="current-password" />
         </label>
         <label class="field" id="loginPasswordField" hidden>
           <span>Ключ доступа</span>

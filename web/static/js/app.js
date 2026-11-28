@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
 
 const S = {
   settings: { ...DEFAULT_SETTINGS, ...lsGet("z228.settings", {}) },
+  accountToken: lsGet("z228.accountToken", ""),
   clientId: lsGet("z228.clientId", "") || randomId(16),
   nick: lsGet("z228.nick", ""),
   returning: !!lsGet("z228.nick", ""), // заходил сюда раньше (для «Что нового»)
@@ -133,18 +134,21 @@ const isTextLike = (ch) => !!ch && (ch.kind === "text" || ch.kind === "dm");
 const isDm = (id) => !!(S.dms || []).find((x) => x.id === id);
 
 // ---------- права ролей ----------
-const PERM_ORDER = ["ai", "messages", "mute", "kick", "channels", "invites", "admin"];
+const PERM_ORDER = ["create_folders", "create_channels", "create_labels", "channels", "ai", "messages", "mute", "kick", "invites", "admin"];
 const PERM_LABELS = {
   ai: "Звать ИИ",
   messages: "Удалять чужие сообщения",
   mute: "Мьютить и двигать в голосе",
   kick: "Выгонять и банить",
-  channels: "Каналы",
+  channels: "Управлять каналами",
+  create_folders: "Создавать папки",
+  create_channels: "Создавать каналы",
+  create_labels: "Создавать метки",
   invites: "Ключи доступа",
   admin: "Полный админ",
 };
 function myPerms() {
-  if (!S.me) return [];
+  if (!S.me || !S.accountToken) return [];
   const r = (S.roles || []).find((x) => x.id === (S.userRoles || {})[S.me.nickname.toLowerCase()]);
   return (r && r.perms) || [];
 }
@@ -154,7 +158,8 @@ function can(p) {
   return ps.includes("admin") || ps.includes(p);
 }
 // есть ли хоть какие-то права управления (тогда видна «Администрирование»)
-const canManage = () => S.admin || myPerms().some((p) => p !== "ai");
+const canManage = () => adminTabs().length > 0;
+const canCreateChannels = () => !S.channelCreateRestricted || can("create_channels") || can("channels");
 
 // «был 5 мин назад»
 function agoText(ts) {
@@ -182,7 +187,10 @@ function connect() {
   const ws = new WebSocket(wsUrl());
   S.ws = ws;
   ws.onopen = () => {
-    ws.send(JSON.stringify({ type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken }));
+    ws.send(JSON.stringify({
+      type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken,
+      accountPassword: $("#loginAccountPassword").value, accountToken: S.accountToken,
+    }));
   };
   ws.onmessage = (e) => {
     let m;
@@ -238,24 +246,26 @@ function onMessage(m) {
       return onReady(m);
     case "hello-rejected":
       disconnect();
+      if (m.reason === "account") clearAccountSession();
       if (m.reason === "key" || m.reason === "password" || m.reason === "banned") {
         S.password = "";
         lsSet("z228.password", "");
       }
-      showLogin(m.message, m.reason === "key" || m.reason === "password");
+      showLogin(m.message, m.reason === "key" || m.reason === "password", m.reason === "account");
       return;
     case "replaced":
       disconnect();
       showLogin("Вы открыли чат в другой вкладке. Здесь сессия закрыта.");
       return;
     case "kicked":
+      if (m.reason === "account") clearAccountSession();
       lsSet("z228.voice", 0);
       disconnect();
       if (m.reason === "key" || m.reason === "banned") {
         S.password = "";
         lsSet("z228.password", "");
       }
-      showLogin(m.message || "Вас отключили.", m.reason === "key" || m.reason === "banned");
+      showLogin(m.message || "Вас отключили.", m.reason === "key" || m.reason === "banned", m.reason === "account");
       return;
     case "error":
       toast(m.message, "error");
@@ -268,12 +278,36 @@ function onMessage(m) {
       updateQualityEls(m.userId);
       return;
     case "channels":
+      for (const ch of S.channels) {
+        if (!m.channels.some((next) => next.id === ch.id)) {
+          S.msgs.delete(ch.id);
+          S.unread.delete(ch.id);
+          if (S.textId === ch.id) closeLightbox();
+        }
+      }
       S.channels = m.channels;
-      if (!isTextLike(channelById(S.textId))) selectText((textChannels()[0] || {}).id);
+      S.folders = m.folders || [];
+      S.labelRoleIds = new Set(m.labelRoleIds || []);
+      S.labelRules = m.labelRules || {};
+      if (S.view === "voice" && !channelById(S.stageVoiceId)) S.view = "text";
+      if (!isTextLike(channelById(S.textId))) {
+        S.textId = 0;
+        selectText(textChannels()[0]?.id || S.dms[0]?.id);
+      }
       renderAll();
+      if (isAdminSection()) renderSettings();
       return;
     case "history":
       return onHistory(m);
+    case "channel-created":
+      if (m.kind === "text") selectText(m.id);
+      else toast("Голосовой канал создан.", "ok");
+      return;
+    case "channel-create-policy":
+      S.channelCreateRestricted = m.restricted;
+      renderChannels();
+      if (settingsSection === "adm-roles") renderSettings();
+      return;
     case "message":
       return onNewMessage(m.message, m.nonce, m.from);
     case "message-update":
@@ -338,11 +372,23 @@ function onMessage(m) {
       renderAll();
       renderSettings(); // меню настроек зависит от прав
       return;
+    case "account-password-saved":
+      toast(`Пароль обновлён · ${m.name}`, "ok");
+      if (settingsSection === "adm-accounts") renderSettings();
+      return;
     case "roles":
       S.roles = m.roles || [];
       S.userRoles = m.userRoles || {};
+      renderChannels();
+      renderHeader();
       renderMembers();
-      if (isAdminSection()) renderSettings();
+      renderSettings();
+      return;
+    case "label-visibility-saved":
+      toast("Видимость метки сохранена.", "ok");
+      return;
+    case "role-created":
+      toast(can("admin") ? "Роль создана." : "Метка создана.", "ok");
       return;
     case "avatar":
       if (m.url) S.avatars[m.nickname] = m.url;
@@ -410,6 +456,9 @@ function onMessage(m) {
 }
 
 function onReady(m) {
+  S.accountToken = m.accountToken || "";
+  lsSet("z228.accountToken", S.accountToken);
+  $("#loginAccountPassword").value = "";
   S.ready = true;
   S.reconnectDelay = 1000;
   S.me = { id: m.sessionId, nickname: m.nickname };
@@ -419,6 +468,9 @@ function onReady(m) {
   S.admin = !!m.admin;
   S.server = m.server || S.server;
   S.channels = m.channels || [];
+  S.folders = m.folders || [];
+  S.labelRoleIds = new Set(m.labelRoleIds || []);
+  S.labelRules = m.labelRules || {};
   S.avatars = m.avatars || {};
   S.roles = m.roles || [];
   S.userRoles = m.userRoles || {};
@@ -428,6 +480,8 @@ function onReady(m) {
   S.dms = [];
   onDms(m.dms || [], true);
   S.maxUploadBytes = m.maxUploadBytes || S.maxUploadBytes;
+  S.mediaToken = m.mediaToken || "";
+  S.channelCreateRestricted = !!m.channelCreateRestricted;
   S.msgs.clear();
   S.prevVoiceMembers = null;
   banner(null);
@@ -436,9 +490,8 @@ function onReady(m) {
   $("#app").hidden = false;
   $("#serverName").textContent = S.server.name;
   $("#serverSlogan").textContent = S.server.slogan || "";
-  $("#serverSlogan").hidden = !S.server.slogan;
 
-  if (!isTextLike(channelById(S.textId))) S.textId = (textChannels()[0] || {}).id || 0;
+  if (!isTextLike(channelById(S.textId))) S.textId = textChannels()[0]?.id || S.dms[0]?.id || 0;
   selectText(S.textId, S.view !== "text");
   renderAll();
   if (!S.newsChecked) {
@@ -699,7 +752,7 @@ function playSfx(kind) {
 // ============================================================ навигация
 
 function selectText(id, keepView = false) {
-  if (!id) return;
+  if (!isTextLike(channelById(id))) return;
   S.textId = id;
   lsSet("z228.lastChannel", id);
   if (!keepView) S.view = "text";
@@ -709,6 +762,7 @@ function selectText(id, keepView = false) {
   if (!st.loaded) requestHistory(id);
   closeMobileSidebar();
   renderAll();
+  renderPending();
   if (S.view === "text") {
     renderMessages({ toBottom: true });
     markRead(id);
@@ -912,9 +966,14 @@ function categoryHead(key, label, extra = null) {
 
 function renderChannels() {
   const root = $("#channels");
+  const focusedFolder = document.activeElement?.id;
   root.innerHTML = "";
-  const addBtn = (kind) =>
-    can("channels") ? h("button.icon-btn", { title: "Создать канал", html: icon("plus", 16), onclick: (e) => (e.stopPropagation(), createChannelDialog(kind)) }) : null;
+  const addBtn = (kind) => canCreateChannels() ? h("button.icon-btn", {
+    type: "button",
+    title: kind === "text" ? "Создать текстовый канал" : "Создать голосовой канал",
+    html: icon("plus", 16),
+    onclick: (e) => (e.stopPropagation(), createChannelDialog(kind)),
+  }) : null;
 
   if ((S.dms || []).length) {
     root.append(categoryHead("dm", "Личные сообщения"));
@@ -934,100 +993,132 @@ function renderChannels() {
     }
   }
 
+  if (can("create_folders")) root.append(h("button.channel-folder-create", { type: "button", onclick: () => folderNameDialog() }, h("span", { html: icon("plus", 16) }), "Создать папку"));
+  for (const folder of S.folders || []) {
+    const key = `folder-${folder.id}`;
+    const expanded = !collapsed[key];
+    const label = h("button.folder-toggle", { id: key, "aria-expanded": String(expanded), "aria-controls": `${key}-contents`, onclick: () => {
+      collapsed[key] = expanded;
+      lsSet("z228.collapsed", collapsed);
+      renderChannels();
+    } }, h("span.folder-chevron", { html: icon("chevron", 14) }), h("span.folder-name", null, folder.name), folder.access ? channelLock() : null, channelRoleTags(folder));
+    const manage = can("admin") ? h("button.icon-btn", { title: "Настройки папки", "aria-label": `Настройки папки ${folder.name}`, html: icon("gear", 16), onclick: (e) => folderMenu(folder, e.currentTarget) }) : null;
+    const children = h("div.folder-contents", { id: `${key}-contents`, hidden: !expanded });
+    if (expanded) {
+      const channels = S.channels.filter((ch) => ch.folderId === folder.id);
+      for (const ch of channels.filter((ch) => ch.kind === "text")) renderTextChannel(children, ch);
+      for (const ch of channels.filter((ch) => ch.kind === "voice")) renderVoiceChannel(children, ch);
+      if (!channels.length) children.append(h("p.folder-empty", null, "Нет каналов"));
+    }
+    root.append(h("div.channel-folder", null, h("div.folder-heading", null, label, manage), children));
+  }
   root.append(categoryHead("text", "Текстовые каналы", addBtn("text")));
   for (const ch of textChannels()) {
+    if (ch.folderId) continue;
     const u = S.unread.get(ch.id);
-    const sel = S.view === "text" && S.textId === ch.id;
-    if (collapsed.text && !sel && !(u && u.count)) continue;
-    root.append(
-      h(
-        "button.channel" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
-        {
-          onclick: () => selectText(ch.id),
-          oncontextmenu: (e) => channelMenu(e, ch),
-        },
-        h("span", { html: icon("hash", 20) }),
-        h("span.name", null, ch.name),
-        u && u.mentions ? h("span.badge", null, u.mentions) : null
-      )
-    );
+    const selected = S.view === "text" && S.textId === ch.id;
+    if (collapsed.text && !selected && !u?.count) continue;
+    renderTextChannel(root, ch);
   }
-
   root.append(categoryHead("voice", "Голосовые каналы", addBtn("voice")));
-  const mine = myVoiceChannel();
   for (const ch of voiceChannels()) {
-    const sel = S.view === "voice" && S.stageVoiceId === ch.id;
-    if (collapsed.voice && mine !== ch.id && !sel) continue;
-    root.append(
-      h(
-        "button.channel" + (sel ? ".selected" : "") + (mine === ch.id ? ".unread" : ""),
-        {
-          onclick: () => joinVoice(ch.id),
-          oncontextmenu: (e) => channelMenu(e, ch),
-          title: "Нажмите, чтобы подключиться",
-          // сюда можно перетащить участника из другого голосового канала
-          ondragover: (e) => {
-            if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-            e.currentTarget.classList.add("drop-target");
-          },
-          ondragleave: (e) => e.currentTarget.classList.remove("drop-target"),
-          ondrop: (e) => {
-            e.currentTarget.classList.remove("drop-target");
-            const userId = e.dataTransfer.getData(DRAG_TYPE);
-            if (!userId) return;
-            e.preventDefault();
-            const u = userById(userId);
-            if (!u || u.voiceChannelId === ch.id) return;
-            if (userId === S.me.id) joinVoice(ch.id);
-            else send("move-voice", { sessionId: userId, id: ch.id });
-          },
+    if (ch.folderId || (collapsed.voice && myVoiceChannel() !== ch.id && !(S.view === "voice" && S.stageVoiceId === ch.id))) continue;
+    renderVoiceChannel(root, ch);
+  }
+  if (focusedFolder?.startsWith("folder-")) document.getElementById(focusedFolder)?.focus({ preventScroll: true });
+}
+
+function renderTextChannel(root, ch) {
+  const u = S.unread.get(ch.id);
+  const sel = S.view === "text" && S.textId === ch.id;
+  root.append(
+    h(
+      "button.channel" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
+      {
+        onclick: () => selectText(ch.id),
+        oncontextmenu: (e) => channelMenu(e, ch),
+      },
+      h("span", { html: icon("hash", 20) }),
+      h("span.name", null, ch.name),
+      ch.access ? channelLock() : null,
+      u && u.mentions ? h("span.badge", null, u.mentions) : null
+    )
+  );
+}
+
+function renderVoiceChannel(root, ch) {
+  const mine = myVoiceChannel();
+  const sel = S.view === "voice" && S.stageVoiceId === ch.id;
+  root.append(
+    h(
+      "button.channel" + (sel ? ".selected" : "") + (mine === ch.id ? ".unread" : ""),
+      {
+        onclick: () => joinVoice(ch.id),
+        oncontextmenu: (e) => channelMenu(e, ch),
+        title: "Нажмите, чтобы подключиться",
+        // сюда можно перетащить участника из другого голосового канала
+        ondragover: (e) => {
+          if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          e.currentTarget.classList.add("drop-target");
         },
-        h("span", { html: icon("speaker", 20) }),
-        h("span.name", null, ch.name)
-      )
-    );
-    const members = voiceMembers(ch.id);
-    if (members.length) {
-      const ul = h("ul.voice-users");
-      for (const u of members) {
-        ul.append(
-          h(
-            "li.voice-user",
-            {
-              onclick: (e) => userMenu(e, u),
-              oncontextmenu: (e) => userMenu(e, u),
-              // админ таскает кого угодно, остальные — только себя
-              draggable: can("mute") || u.id === S.me.id ? "true" : null,
-              title: can("mute") || u.id === S.me.id ? "Перетащите в другой голосовой канал" : null,
-              ondragstart: (e) => {
-                e.dataTransfer.setData(DRAG_TYPE, u.id);
-                e.dataTransfer.effectAllowed = "move";
-                document.body.classList.add("dragging-user");
-              },
-              ondragend: () => {
-                document.body.classList.remove("dragging-user");
-                $$(".drop-target").forEach((el) => el.classList.remove("drop-target"));
-              },
+        ondragleave: (e) => e.currentTarget.classList.remove("drop-target"),
+        ondrop: (e) => {
+          e.currentTarget.classList.remove("drop-target");
+          const userId = e.dataTransfer.getData(DRAG_TYPE);
+          if (!userId) return;
+          e.preventDefault();
+          const u = userById(userId);
+          if (!u || u.voiceChannelId === ch.id) return;
+          if (userId === S.me.id) joinVoice(ch.id);
+          else send("move-voice", { sessionId: userId, id: ch.id });
+        },
+      },
+      h("span", { html: icon("speaker", 20) }),
+      h("span.name", null, ch.name),
+      ch.access ? channelLock() : null
+    )
+  );
+  const members = voiceMembers(ch.id);
+  if (members.length) {
+    const ul = h("ul.voice-users");
+    for (const u of members) {
+      ul.append(
+        h(
+          "li.voice-user",
+          {
+            onclick: (e) => userMenu(e, u),
+            oncontextmenu: (e) => userMenu(e, u),
+            // админ таскает кого угодно, остальные — только себя
+            draggable: can("mute") || u.id === S.me.id ? "true" : null,
+            title: can("mute") || u.id === S.me.id ? "Перетащите в другой голосовой канал" : null,
+            ondragstart: (e) => {
+              e.dataTransfer.setData(DRAG_TYPE, u.id);
+              e.dataTransfer.effectAllowed = "move";
+              document.body.classList.add("dragging-user");
             },
-            avatarFor(u, 24),
-            h("span.name", null, u.nickname),
-            h(
-              "span.flags",
-              null,
-              u.screen ? h("span.live-badge", null, "В ЭФИРЕ") : null,
-              u.camera ? h("span", { html: icon("camera", 16), title: "Камера включена" }) : null,
-              u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Заглушён администратором", style: { color: "var(--danger)" } }) : null,
-              u.deafened ? h("span", { html: icon("headphonesOff", 16), title: "Звук выключен" }) : u.muted && !u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Микрофон выключен" }) : null,
-              S.localMutes[u.nickname.toLowerCase()] ? h("span", { html: icon("speaker", 16), title: "Заглушён вами", style: { opacity: 0.5 } }) : null,
-              qualityEl(u.id)
-            )
+            ondragend: () => {
+              document.body.classList.remove("dragging-user");
+              $$(".drop-target").forEach((el) => el.classList.remove("drop-target"));
+            },
+          },
+          avatarFor(u, 24),
+          h("span.name", null, u.nickname),
+          h(
+            "span.flags",
+            null,
+            u.screen ? h("span.live-badge", null, "В ЭФИРЕ") : null,
+            u.camera ? h("span", { html: icon("camera", 16), title: "Камера включена" }) : null,
+            u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Заглушён администратором", style: { color: "var(--danger)" } }) : null,
+            u.deafened ? h("span", { html: icon("headphonesOff", 16), title: "Звук выключен" }) : u.muted && !u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Микрофон выключен" }) : null,
+            S.localMutes[u.nickname.toLowerCase()] ? h("span", { html: icon("speaker", 16), title: "Заглушён вами", style: { opacity: 0.5 } }) : null,
+            qualityEl(u.id)
           )
-        );
-      }
-      root.append(ul);
+        )
+      );
     }
+    root.append(ul);
   }
 }
 
@@ -1048,7 +1139,7 @@ function renderHeader() {
   } else {
     const ch = channelById(S.textId);
     $("#headerIcon").innerHTML = ch && ch.kind === "dm" ? '<span class="dm-at">@</span>' : icon("hash", 22);
-    $("#pinsBtn").hidden = false;
+    $("#pinsBtn").hidden = !isTextLike(ch);
     $("#headerTitle").textContent = ch ? ch.name : "";
     $("#headerTopic").textContent = "";
   }
@@ -1589,29 +1680,56 @@ function avatarColorText(nick) {
   return avatarColor(nick);
 }
 
+function channelLock() {
+  return h("span.channel-lock", { html: icon("lock", 14), title: "Ограниченный доступ", "aria-label": "Ограниченный доступ" });
+}
+
+function roleTag(role) {
+  const tag = h("span.channel-role-tag", { title: role.name }, role.name);
+  if (/^#[0-9a-f]{6}$/i.test(role.color)) tag.style.setProperty("--channel-role-color", role.color);
+  return tag;
+}
+
+function channelRoleTags(ch) {
+  const roles = (S.roles || []).filter((role) => ch?.access?.roles?.includes(role.id) && S.labelRoleIds?.has(role.id));
+  return roles.length ? h("span.channel-role-tags", null, roles.map(roleTag)) : null;
+}
+
+function attachmentURL(a, download = false) {
+  if (!/^\/uploads\/[a-f0-9]{24}(?:\.[a-z0-9]{1,8})?$/.test(a.url)) return a.url;
+  const params = new URLSearchParams();
+  if (S.mediaToken) params.set("media", S.mediaToken);
+  if (download) {
+    params.set("download", "1");
+    params.set("name", a.name);
+  }
+  return params.size ? `${a.url}?${params}` : a.url;
+}
+
 function attachmentsEl(list) {
   const box = h("div.attachments");
   for (const a of list) {
+    const url = attachmentURL(a);
     const mime = a.mime || "";
     // ширину берём такую, чтобы при max-height 340px картинка не сплющилась (вертикальные скрины с телефона)
     const ratio = a.width && a.height ? { aspectRatio: `${a.width} / ${a.height}`, width: Math.round(Math.min(420, a.width, (340 * a.width) / a.height)) + "px" } : {};
     if (mime.startsWith("image/")) {
-      const img = h("img.att-image", { src: a.url, alt: a.name, loading: "lazy", style: ratio });
-      img.onclick = () => openLightbox(a, img);
+      const img = h("img.att-image", { src: url, alt: a.name, loading: "lazy", style: ratio });
+      img.onclick = () => openLightbox({ ...a, url }, img);
       img.onload = () => isAtBottom(200) && scrollToBottom();
       box.append(img);
     } else if (mime.startsWith("video/")) {
-      box.append(h("video.att-video", { src: a.url, controls: true, preload: "metadata", style: a.width ? ratio : null }));
+      box.append(h("video.att-video", { src: url, controls: true, preload: "metadata", style: a.width ? ratio : null }));
     } else if (mime.startsWith("audio/")) {
-      box.append(h("div.att-file", null, h("span", { html: icon("file", 28) }), h("div", { style: { flex: 1, minWidth: 0 } }, h("div.att-name", null, a.name), h("audio.att-audio", { src: a.url, controls: true, preload: "none" }))));
+      box.append(h("div.att-file", null, h("span", { html: icon("file", 28) }), h("div", { style: { flex: 1, minWidth: 0 } }, h("div.att-name", null, a.name), h("audio.att-audio", { src: url, controls: true, preload: "none" }))));
     } else {
       box.append(
         h(
           "div.att-file",
           null,
           h("span", { html: icon("file", 28) }),
-          h("div", { style: { flex: 1, minWidth: 0 } }, h("a.att-name", { href: `${a.url}?download=1&name=${encodeURIComponent(a.name)}`, style: { display: "block" } }, a.name), h("div.att-size", null, fmtSize(a.size || 0))),
-          h("a.icon-btn", { href: `${a.url}?download=1&name=${encodeURIComponent(a.name)}`, html: icon("download", 20), title: "Скачать" })
+          h("div", { style: { flex: 1, minWidth: 0 } }, h("a.att-name", { href: attachmentURL(a, true), style: { display: "block" } }, a.name), h("div.att-size", null, fmtSize(a.size || 0))),
+          h("a.icon-btn", { href: attachmentURL(a, true), html: icon("download", 20), title: "Скачать" })
         )
       );
     }
@@ -1623,8 +1741,12 @@ function renderMessages({ keepOffset = false, toBottom = false } = {}) {
   if (S.view !== "text") return;
   const scroller = $("#messages");
   const inner = $("#messagesInner");
-  const st = chStore(S.textId);
   const ch = channelById(S.textId);
+  if (!isTextLike(ch)) {
+    inner.replaceChildren();
+    return;
+  }
+  const st = chStore(S.textId);
   const offsetFromBottom = scroller.scrollHeight - scroller.scrollTop;
   const wasBottom = isAtBottom();
 
@@ -1902,6 +2024,7 @@ function upload(file, onProgress, holder) {
     holder.xhr = xhr;
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-Session", S.me.id);
+    xhr.setRequestHeader("X-Channel", String(S.textId));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status === 200) {
@@ -2608,6 +2731,8 @@ function channelMenu(e, ch) {
     "div.ctx-menu",
     null,
     menuItem("Переименовать", () => renameChannelDialog(ch), { iconName: "edit" }),
+    menuItem("Доступ к каналу", () => channelAccessDialog(ch), { iconName: "lock" }),
+    can("admin") ? menuItem("Переместить в папку", () => moveChannelToFolder(ch), { iconName: "folder" }) : null,
     menuItem("Выше", () => send("channel-move", { id: ch.id, dir: -1 }), { iconName: "up" }),
     menuItem("Ниже", () => send("channel-move", { id: ch.id, dir: 1 }), { iconName: "down" }),
     h("div.menu-sep"),
@@ -2876,13 +3001,16 @@ function modal({ title, body, okText = "Готово", cancelText = "Отмен�
 
 function createChannelDialog(kind) {
   let k = kind;
-  const name = h("input", { placeholder: k === "text" ? "новый-канал" : "Новый канал", maxlength: 50 });
-  const rowT = h("div.radio-row", { onclick: () => pick("text") }, h("span", { html: icon("hash", 22) }), h("div", null, h("b", null, "Текстовый"), h("div.muted.small", null, "Сообщения, картинки, файлы")));
-  const rowV = h("div.radio-row", { onclick: () => pick("voice") }, h("span", { html: icon("speaker", 22) }), h("div", null, h("b", null, "Голосовой"), h("div.muted.small", null, "Голос и демонстрация экрана")));
+  const name = h("input", { maxlength: 50 });
+  const rowT = h("button.radio-row.channel-kind", { type: "button", onclick: () => pick("text") }, h("span", { html: icon("hash", 22) }), h("span", null, h("b", null, "Текстовый"), h("span.muted.small", null, "Сообщения и файлы")));
+  const rowV = h("button.radio-row.channel-kind", { type: "button", onclick: () => pick("voice") }, h("span", { html: icon("speaker", 22) }), h("span", null, h("b", null, "Голосовой"), h("span.muted.small", null, "Голос и демонстрация экрана")));
   const pick = (x) => {
     k = x;
+    name.placeholder = k === "text" ? "новый-канал" : "Новый канал";
     rowT.classList.toggle("sel", x === "text");
     rowV.classList.toggle("sel", x === "voice");
+    rowT.setAttribute("aria-pressed", String(x === "text"));
+    rowV.setAttribute("aria-pressed", String(x === "voice"));
   };
   pick(k);
   modal({
@@ -2893,6 +3021,71 @@ function createChannelDialog(kind) {
       if (!name.value.trim()) return false;
       send("channel-create", { kind: k, name: name.value });
     },
+  });
+}
+
+function folderNameDialog(folder) {
+  const name = h("input", { maxlength: 50, value: folder?.name || "" });
+  modal({ title: folder ? "Переименовать папку" : "Создать папку",
+    body: h("label.field", null, h("span", null, "Название папки"), name),
+    okText: folder ? "Сохранить" : "Создать",
+    onOk: () => name.value.trim() ? send(folder ? "folder-rename" : "folder-create", { id: folder?.id, name: name.value }) : false,
+  });
+}
+
+function folderMenu(folder, anchor) {
+  const empty = !S.channels.some((ch) => ch.folderId === folder.id);
+  popover(h("div.ctx-menu", null,
+    menuItem("Доступ к папке", () => channelAccessDialog(folder), { iconName: "lock" }),
+    menuItem("Переименовать", () => folderNameDialog(folder), { iconName: "edit" }),
+    empty ? menuItem("Удалить пустую папку", () => modal({
+      title: `Удалить папку «${folder.name}»?`, body: h("p", null, "Папка пуста."),
+      okText: "Удалить", danger: true, onOk: () => send("folder-delete", { id: folder.id }),
+    }), { iconName: "trash", danger: true }) : null,
+  ), anchor);
+}
+
+function moveChannelToFolder(ch) {
+  const folders = [["0", "Вне папок"], ...(S.folders || []).map(({ id, name }) => [String(id), name])];
+  const picker = select(folders, String(ch.folderId || 0), () => {});
+  modal({
+    title: `Переместить «${ch.name}»`,
+    body: [h("label.field", null, h("span", null, "Папка"), picker), h("p.muted.small", null, "Доступ к папке применяется ко всем её каналам. Дополнительные ограничения канала сохраняются.")],
+    okText: "Переместить",
+    onOk: () => send("channel-folder", { id: ch.id, folderId: Number(picker.value) }),
+  });
+}
+
+function channelAccessDialog(ch) {
+  const folder = ch.kind === "folder";
+  const restricted = h("input", { type: "checkbox", checked: !!ch.access });
+  const selectedRoles = ch.access?.roles || [];
+  const selectedMembers = ch.access?.members || [];
+  const labels = new Map((S.members || []).map(({ nickname }) => [nickname.toLowerCase(), nickname]));
+  labels.set(S.me.nickname.toLowerCase(), S.me.nickname);
+  for (const key of selectedMembers) if (!labels.has(key)) labels.set(key, key);
+  const choices = (title, items, selected) => {
+    const fields = items.map(([value, name]) => {
+      const input = h("input", { type: "checkbox", checked: selected.includes(value), value });
+      return h("label.channel-access-check", null, input, name);
+    });
+    return h("fieldset.channel-access-options", null, h("legend", null, title),
+      fields.length ? h("div.channel-access-list", null, fields) : h("p.muted.small", null, "Список пока пуст."));
+  };
+  const roles = choices(folder ? "Роли и метки" : "Роли", (S.roles || []).map((role) => [role.id, folder ? roleTag(role) : role.name]), selectedRoles);
+  const members = choices("Участники", Array.from(labels).sort((a, b) => a[1].localeCompare(b[1], "ru")), selectedMembers);
+  const options = h("div.channel-access-grid", { hidden: !restricted.checked }, roles, members);
+  restricted.onchange = () => { options.hidden = !restricted.checked; };
+  modal({
+    title: `Доступ к ${folder ? "папке" : "каналу"} «${ch.name}»`,
+    body: [h("label.channel-access-check.channel-access-switch", null, restricted, h("strong", null, "Ограничить доступ")),
+      h("p.muted.small", null, folder ? "Выбранные роли получают доступ к папке и становятся её метками. Дополнительные ограничения отдельных каналов продолжают действовать." : "Администраторы, выбранные участники и пользователи выбранных ролей могут открыть канал, если у них есть доступ к его папке."), options],
+    okText: "Сохранить",
+    onOk: () => send(folder ? "folder-access" : "channel-access", {
+      id: ch.id, value: restricted.checked,
+      roleIds: $$("input:checked", roles).map((el) => Number(el.value)),
+      keys: $$("input:checked", members).map((el) => el.value),
+    }),
   });
 }
 
@@ -2950,7 +3143,7 @@ function closeSettings() {
 }
 
 function toggleRow(title, desc, value, onChange) {
-  const sw = h("button.switch" + (value ? ".on" : ""), { role: "switch", "aria-checked": String(!!value) });
+  const sw = h("button.switch" + (value ? ".on" : ""), { role: "switch", "aria-label": title, "aria-checked": String(!!value) });
   sw.onclick = () => {
     const v = !sw.classList.contains("on");
     sw.classList.toggle("on", v);
@@ -3719,6 +3912,8 @@ function adminTabs() {
       },
     ]);
   if (can("admin")) tabs.push(["adm-roles", "Роли и права", "Цвет роли, её место в списке участников и что она разрешает.", settingsRoles]);
+  if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "Пароли защищают ники и доступ по ролям.", settingsAccounts]);
+  if (!can("admin") && can("create_labels")) tabs.push(["adm-labels", "Метки", "Создание цветных меток для папок.", settingsRoleCreate]);
   if (can("channels")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
   if (can("admin")) tabs.push(["adm-ai", "ИИ", "", settingsAI]);
   if (can("admin")) tabs.push(["adm-backup", "Резервные копии", "", settingsBackup]);
@@ -3755,7 +3950,28 @@ function settingsAdmin(c) {
   setTimeout(() => pw.focus());
 }
 
+function settingsAccounts(c) {
+  const nick = h("input", { maxlength: 32, autocomplete: "off", required: true, list: "accountMembers" });
+  const pw = h("input", { type: "password", minlength: 10, maxlength: 256, autocomplete: "new-password", required: true });
+  c.append(h("form.feature-account-form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      send("account-password-set", { name: nick.value, accountPassword: pw.value });
+      pw.value = "";
+    },
+  }, h("label.field", null, h("span", null, "Ник участника"), nick),
+    h("datalist#accountMembers", null, (S.members || []).map((m) => h("option", { value: m.nickname }))),
+    h("label.field", null, h("span", null, "Новый пароль"), pw), h("button.btn.btn-primary", { type: "submit" }, "Задать пароль")));
+}
+
 function settingsChannels(c) {
+  if (can("create_folders")) c.append(h("button.btn", { onclick: () => folderNameDialog() }, "Создать папку"));
+  if (can("admin")) {
+    for (const folder of S.folders || []) {
+      c.append(h("div.admin-row", null, h("span", { html: icon("folder", 18) }), h("span.name", null, folder.name), channelRoleTags(folder),
+        h("button.icon-btn", { title: "Настройки папки", "aria-label": `Настройки папки ${folder.name}`, html: icon("gear", 18), onclick: (e) => folderMenu(folder, e.currentTarget) })));
+    }
+  }
   const list = h("div.admin-list");
   for (const ch of S.channels) {
     list.append(
@@ -3764,6 +3980,8 @@ function settingsChannels(c) {
         null,
         h("span", { html: icon(ch.kind === "text" ? "hash" : "speaker", 18) }),
         h("span.name", null, ch.name),
+        can("admin") ? h("button.icon-btn", { html: icon("folder", 18), title: "Переместить в папку", "aria-label": `Переместить ${ch.name} в папку`, onclick: () => moveChannelToFolder(ch) }) : null,
+        h("button.icon-btn", { html: icon("lock", 18), title: "Доступ к каналу", "aria-label": `Доступ к каналу ${ch.name}`, onclick: () => channelAccessDialog(ch) }),
         h("button.icon-btn", { html: icon("up", 18), title: "Выше", onclick: () => send("channel-move", { id: ch.id, dir: -1 }) }),
         h("button.icon-btn", { html: icon("down", 18), title: "Ниже", onclick: () => send("channel-move", { id: ch.id, dir: 1 }) }),
         h("button.icon-btn", { html: icon("edit", 18), title: "Переименовать", onclick: () => renameChannelDialog(ch) }),
@@ -3980,6 +4198,7 @@ function permChips(perms, onChange) {
           "button.perm-chip" + (cur.has(p) ? ".on" : "") + (p === "admin" ? ".danger" : ""),
           {
             title: p === "admin" ? "Может всё: роли, ключи, баны, ИИ, резервные копии" : PERM_LABELS[p],
+            "aria-pressed": String(cur.has(p)),
             onclick: (e) => {
               e.stopPropagation();
               cur.has(p) ? cur.delete(p) : cur.add(p);
@@ -3996,8 +4215,52 @@ function permChips(perms, onChange) {
   return wrap;
 }
 
-function settingsRoles(c) {
+function labelVisibilityDialog(role) {
+  const current = S.labelRules[role.id];
+  const restricted = h("input", { type: "checkbox", checked: !!current });
+  const requiredRole = select([
+    ["", "Выберите роль"],
+    ...S.roles.map(({ id, name }) => [String(id), name]),
+  ], String(current?.roleId || ""), () => {});
+  const channels = h("div.channel-access-list");
+  for (const folder of [{ id: 0, name: "Вне папок" }, ...S.folders]) {
+    const items = S.channels.filter((ch) => (ch.folderId || 0) === folder.id);
+    if (!items.length) continue;
+    channels.append(h("p.muted.small.label-rule-folder", null, folder.name));
+    for (const ch of items) {
+      const input = h("input", { type: "checkbox", value: ch.id, checked: !!current?.channelIds.includes(ch.id) });
+      channels.append(h("label.channel-access-check", null, input,
+        h("span", { html: icon(ch.kind === "voice" ? "speaker" : "hash", 14) }), ch.name));
+    }
+  }
+  const error = h("p.form-error", { role: "alert", hidden: true });
+  const options = h("div.label-rule-options", { hidden: !restricted.checked },
+    h("label.field", null, h("span", null, "Обязательная роль"), requiredRole),
+    h("fieldset.channel-access-options", null, h("legend", null, "Доступ хотя бы к одному каналу"), channels),
+    error);
+  restricted.onchange = () => { options.hidden = !restricted.checked; };
+  modal({
+    title: "Видимость метки «" + role.name + "»",
+    body: [h("label.channel-access-check.channel-access-switch", null, restricted, h("strong", null, "Показывать по условию")),
+      h("p.muted.small", null, "Участнику нужна выбранная роль и доступ хотя бы к одному из отмеченных каналов. Условие меняет только видимость метки в списке папок."),
+      options],
+    okText: "Сохранить",
+    onOk: () => {
+      const channelIds = $$("input:checked", channels).map((el) => Number(el.value));
+      if (restricted.checked && (!requiredRole.value || !channelIds.length)) {
+        error.textContent = requiredRole.value ? "Выберите хотя бы один канал." : "Выберите обязательную роль.";
+        error.hidden = false;
+        return false;
+      }
+      send("role-label-visibility", { id: role.id, value: restricted.checked, requiredRoleId: Number(requiredRole.value), channelIds });
+    },
+  });
+}
 
+function settingsRoles(c) {
+  c.append(h("p.muted.small", null, "Для доступа по роли участнику нужен пароль аккаунта. Его можно задать в разделе «Аккаунты»."));
+  c.append(toggleRow("Создание каналов по правам", "Включите, чтобы создавать текстовые и голосовые каналы могли только администраторы и участники с правом «Создавать каналы» или «Управлять каналами».", S.channelCreateRestricted,
+    (value) => send("channel-create-policy", { value })));
   const list = h("div.admin-list");
   for (const r of S.roles || []) {
     const count = Object.values(S.userRoles || {}).filter((id) => id === r.id).length;
@@ -4008,6 +4271,10 @@ function settingsRoles(c) {
         h("span.role-dot", { style: { background: r.color } }),
         h("span.name", { style: { color: r.color, fontWeight: 600 } }, r.name, h("span.muted.small", { style: { fontWeight: 400 } }, `  · ${count}`)),
         permChips(r.perms || [], (perms) => send("role-perms", { id: r.id, keys: perms })),
+        h("button.icon-btn", {
+          html: icon("eye", 18), title: "Видимость метки", "aria-label": "Видимость метки " + r.name,
+          onclick: () => labelVisibilityDialog(r),
+        }),
         h("button.icon-btn", { html: icon("up", 18), title: "Выше", onclick: () => send("role-move", { id: r.id, dir: -1 }) }),
         h("button.icon-btn", { html: icon("down", 18), title: "Ниже", onclick: () => send("role-move", { id: r.id, dir: 1 }) }),
         h("button.icon-btn.danger", {
@@ -4026,7 +4293,14 @@ function settingsRoles(c) {
     );
   }
   if ((S.roles || []).length) c.append(list);
-  const name = h("input.input", { placeholder: "Название роли", maxlength: 32 });
+  settingsRoleCreate(c);
+  c.append(h("p.muted.small", { style: { marginTop: "8px" } }, "Чтобы назначить роль, нажмите на человека в списке участников и выберите «Роль»."));
+}
+
+function settingsRoleCreate(c) {
+  const admin = can("admin");
+  const item = admin ? "роли" : "метки";
+  const name = h("input.input", { placeholder: `Название ${item}`, "aria-label": `Название ${item}`, maxlength: 32 });
   const color = h("input.role-color", { type: "color", value: "#22d3ee", title: "Свой цвет" });
   // готовые цвета — чтобы не ковыряться в палитре; последний кружок — своя палитра
   const swatches = h("div.color-swatches");
@@ -4051,18 +4325,17 @@ function settingsRoles(c) {
   S.newRolePerms = S.newRolePerms || ["ai"];
   const create = () => {
     if (!name.value.trim()) return;
-    send("role-create", { name: name.value, text: color.value, keys: S.newRolePerms });
+    send("role-create", { name: name.value, text: color.value, keys: admin ? S.newRolePerms : [] });
     name.value = "";
   };
   name.onkeydown = (e) => {
     if (e.key === "Enter") create();
   };
   c.append(
-    h("div", { style: { marginTop: "12px" } }, h("div.muted.small", { style: { marginBottom: "6px" } }, "Цвет новой роли"), swatches),
-    h("div", { style: { display: "flex", gap: "8px", marginTop: "8px", maxWidth: "560px", alignItems: "center" } }, name, h("button.btn.btn-primary", { onclick: create }, "Создать роль")),
-    h("div", { style: { marginTop: "8px" } }, h("span.muted.small", null, "Права новой роли: "), permChips(S.newRolePerms, (p) => (S.newRolePerms = p))),
-    h("p.muted.small", { style: { marginTop: "8px" } }, "Назначить роль: клик по человеку в списке справа → «Роль». Справа участники группируются по ролям в этом порядке.")
+    h("div", { style: { marginTop: "12px" } }, h("div.muted.small", { style: { marginBottom: "6px" } }, `Цвет новой ${item}`), swatches),
+    h("div", { style: { display: "flex", gap: "8px", marginTop: "8px", maxWidth: "560px", alignItems: "center" } }, name, h("button.btn.btn-primary", { onclick: create }, admin ? "Создать роль" : "Создать метку"))
   );
+  if (admin) c.append(h("div", { style: { marginTop: "8px" } }, h("span.muted.small", null, "Права новой роли"), permChips(S.newRolePerms, (p) => (S.newRolePerms = p))));
 }
 
 const ROLE_COLORS = [
@@ -4503,7 +4776,16 @@ function desktopAppDialog() {
   modal({ title: "Приложение для Windows", body, okText: "Готово", cancelText: null, onOk: () => (S.onDesktopInvite = null) });
 }
 
+function clearAccountSession() {
+  S.accountToken = "";
+  lsSet("z228.accountToken", "");
+  $("#loginAccountPassword").value = "";
+}
+
 function logout() {
+  if (S.accountToken) send("account-logout");
+  clearAccountSession();
+  $("#loginAccountField").hidden = true;
   lsSet("z228.voice", 0);
   closeSettings();
   disconnect();
@@ -4524,13 +4806,14 @@ function applyTheme() {
 
 // ============================================================ вход
 
-function showLogin(error, needPassword) {
+function showLogin(error, needPassword, needAccountPassword) {
   $("#app").hidden = true;
   $("#login").hidden = false;
   banner(null);
   $("#loginNick").value = S.nick || "";
   $("#loginTitle").textContent = S.nick ? "С возвращением!" : "Добро пожаловать!";
   $("#loginSubtitle").textContent = S.nick ? "Рады видеть тебя снова." : "Придумай ник, чтобы войти.";
+  if (needAccountPassword) $("#loginAccountField").hidden = false;
   if (needPassword || S.password) $("#loginPasswordField").hidden = false;
   $("#loginPassword").value = S.password || "";
   const err = $("#loginError");
@@ -4538,7 +4821,7 @@ function showLogin(error, needPassword) {
   err.textContent = error || "";
   $("#loginHint").textContent = window.isSecureContext ? "" : "⚠ Страница открыта по HTTP — микрофон будет недоступен. Используйте https://";
   $("#loginApp").hidden = isDesktop;
-  setTimeout(() => (needPassword ? $("#loginPassword") : $("#loginNick")).focus());
+  setTimeout(() => (needAccountPassword ? $("#loginAccountPassword") : needPassword ? $("#loginPassword") : $("#loginNick")).focus());
 }
 
 $("#loginForm").addEventListener("submit", (e) => {
@@ -4694,7 +4977,7 @@ function bindUi() {
     m.innerHTML = "";
     if (canManage()) {
       m.append(
-        ...(can("channels") ? [menuItem("Создать канал", () => createChannelDialog("text"), { iconName: "plus" })] : []),
+        ...(canCreateChannels() && (can("channels") || can("create_channels")) ? [menuItem("Создать канал", () => createChannelDialog("text"), { iconName: "plus" })] : []),
         menuItem("Администрирование", () => openSettings(firstAdminTab()), { iconName: "crown" }),
         h("div.menu-sep")
       );

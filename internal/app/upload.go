@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"zalupa228local/internal/store"
@@ -31,6 +33,10 @@ var inlineMime = map[string]string{
 	".wav":  "audio/wav",
 	".m4a":  "audio/mp4",
 	".txt":  "text/plain; charset=utf-8",
+	".md":   "text/plain; charset=utf-8",
+	".csv":  "text/plain; charset=utf-8",
+	".json": "text/plain; charset=utf-8",
+	".log":  "text/plain; charset=utf-8",
 }
 
 func mimeForExt(ext string) string {
@@ -48,11 +54,24 @@ func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if _, ok := h.SessionNick(r.Header.Get("X-Session")); !ok {
+	h.mu.Lock()
+	session := h.sessions[r.Header.Get("X-Session")]
+	h.mu.Unlock()
+	if session == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.opts.MaxUploadBytes+64<<10)
+	var room int64
+	if raw := r.Header.Get("X-Channel"); raw != "" {
+		var err error
+		room, err = strconv.ParseInt(raw, 10, 64)
+		if _, ok := h.channelAccess(r.Context(), session, room); err != nil || !ok {
+			http.Error(w, "channel unavailable", http.StatusForbidden)
+			return
+		}
+	}
+	limit := h.opts.MaxUploadBytes
+	r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -68,7 +87,7 @@ func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 			part.Close()
 			continue
 		}
-		att, err := h.saveUpload(part.FileName(), part)
+		att, err := h.saveUpload(part.FileName(), part, limit)
 		part.Close()
 		if err != nil {
 			var mbe *http.MaxBytesError
@@ -79,13 +98,20 @@ func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upload failed", http.StatusInternalServerError)
 			return
 		}
+		if room != 0 {
+			if err := h.opts.Store.BindAttachment(r.Context(), att.URL, room, session.clientID); err != nil {
+				_ = os.Remove(filepath.Join(h.opts.UploadDir, filepath.Base(att.URL)))
+				http.Error(w, "upload failed", http.StatusInternalServerError)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(att)
 		return
 	}
 }
 
-func (h *Hub) saveUpload(origName string, src io.Reader) (store.Attachment, error) {
+func (h *Hub) saveUpload(origName string, src io.Reader, limit int64) (store.Attachment, error) {
 	ext := strings.ToLower(filepath.Ext(origName))
 	if !safeExt.MatchString(ext) {
 		ext = ""
@@ -98,13 +124,13 @@ func (h *Hub) saveUpload(origName string, src io.Reader) (store.Attachment, erro
 	if err != nil {
 		return store.Attachment{}, err
 	}
-	n, err := io.Copy(tmp, io.LimitReader(src, h.opts.MaxUploadBytes+1))
+	n, err := io.Copy(tmp, io.LimitReader(src, limit+1))
 	cerr := tmp.Close()
 	if err == nil {
 		err = cerr
 	}
-	if err == nil && n > h.opts.MaxUploadBytes {
-		err = &http.MaxBytesError{Limit: h.opts.MaxUploadBytes}
+	if err == nil && n > limit {
+		err = &http.MaxBytesError{Limit: limit}
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
@@ -126,7 +152,8 @@ func (h *Hub) saveUpload(origName string, src io.Reader) (store.Attachment, erro
 func (h *Hub) UploadsHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(r.URL.Path)
-		if !uploadURL.MatchString("/uploads/" + name) {
+		url := "/uploads/" + name
+		if !uploadURL.MatchString(url) || !h.canDownload(r.Context(), url, r.URL.Query().Get("media")) {
 			http.NotFound(w, r)
 			return
 		}
@@ -145,7 +172,8 @@ func (h *Hub) UploadsHandler() http.Handler {
 		w.Header().Set("Content-Type", mime)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if mime == "application/octet-stream" || r.URL.Query().Get("download") != "" {
 			dl := r.URL.Query().Get("name")
 			if dl == "" {
@@ -155,6 +183,47 @@ func (h *Hub) UploadsHandler() http.Handler {
 		}
 		http.ServeContent(w, r, "", fi.ModTime(), f)
 	})
+}
+
+func (h *Hub) canAttach(ctx context.Context, s *session, url string, room int64) bool {
+	bindings, err := h.opts.Store.AttachmentBindings(ctx, url)
+	if err != nil {
+		return false
+	}
+	if len(bindings) == 0 {
+		return room == 0 || h.opts.Store.BindAttachment(ctx, url, room, s.clientID) == nil
+	}
+	for _, binding := range bindings {
+		if binding.ChannelID == room && (binding.Uploader == "" || binding.Uploader == s.clientID) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Hub) canDownload(ctx context.Context, url, token string) bool {
+	bindings, err := h.opts.Store.AttachmentBindings(ctx, url)
+	if err != nil || len(bindings) == 0 {
+		return err == nil
+	}
+	var viewer *session
+	if len(token) == 48 {
+		h.mu.Lock()
+		for _, s := range h.sessions {
+			if s.mediaToken == token {
+				viewer = s
+				break
+			}
+		}
+		h.mu.Unlock()
+	}
+	for _, binding := range bindings {
+		ch, err := h.opts.Store.Channel(ctx, binding.ChannelID)
+		if err == nil && (ch.Kind == "text" && ch.Access == nil && ch.FolderAccess == nil || viewer != nil && h.canSee(ctx, viewer, ch)) {
+			return true
+		}
+	}
+	return false
 }
 
 func urlPathEscape(s string) string {
