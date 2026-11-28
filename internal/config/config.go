@@ -20,6 +20,7 @@ type Config struct {
 	ServerPassword string // пароль для входа на сервер (пусто — вход открыт)
 	AdminPassword  string // пусто — сгенерируется и сохранится в БД
 	MaxUploadMB    int
+	Mattermost     bool // API мобильного клиента Mattermost (по умолчанию выключен)
 
 	// TLS
 	TLSDomain    string // Let's Encrypt (autocert)
@@ -48,6 +49,7 @@ func Load() Config {
 		ServerPassword: envString("SERVER_PASSWORD", ""),
 		AdminPassword:  envString("ADMIN_PASSWORD", envString("ADMIN_PANEL_PASSWORD", "")),
 		MaxUploadMB:    envInt("MAX_UPLOAD_MB", 25),
+		Mattermost:     envBool("MATTERMOST_ENABLED", false),
 
 		TLSDomain:    envString("TLS_DOMAIN", ""),
 		TLSEmail:     envString("TLS_EMAIL", ""),

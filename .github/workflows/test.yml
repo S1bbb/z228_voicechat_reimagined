@@ -1,0 +1,31 @@
+name: server checks
+
+on:
+  push:
+    branches: [feature/mattermost]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Vet and tests
+        run: go vet ./... && go test ./...
+      - name: Concurrent chat and voice
+        run: go test -race ./internal/app ./internal/sfu
+      - name: JavaScript syntax
+        run: for file in web/static/js/*.js; do node --check "$file"; done
+      - name: Build embedded server
+        run: CGO_ENABLED=0 go build ./cmd/server

@@ -12,13 +12,15 @@ import (
 
 // testClient — pion-клиент вместо браузера: принимает offer сервера, отвечает answer.
 type testClient struct {
-	t      *testing.T
-	pc     *webrtc.PeerConnection
-	mu     sync.Mutex
-	offers []string
-	peer   *Peer
-	mute   bool // не отвечать на offer (как зависший/упавший браузер)
-	drop   int  // столько следующих answer «теряется» по дороге к серверу
+	t         *testing.T
+	pc        *webrtc.PeerConnection
+	mu        sync.Mutex
+	signalMu  sync.Mutex // повторный offer не должен обрабатываться одновременно с предыдущим
+	peerReady chan struct{}
+	offers    []string
+	peer      *Peer
+	mute      bool // не отвечать на offer (как зависший/упавший браузер)
+	drop      int  // столько следующих answer «теряется» по дороге к серверу
 }
 
 func freePort(t *testing.T) int {
@@ -45,7 +47,7 @@ func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pc.Close() })
-	c := &testClient{t: t, pc: pc}
+	c := &testClient{t: t, pc: pc, peerReady: make(chan struct{})}
 	answered := make(chan struct{}, 16)
 	signal := func(typ string, payload map[string]any) {
 		switch typ {
@@ -59,6 +61,8 @@ func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
 				return
 			}
 			go func() {
+				c.signalMu.Lock()
+				defer c.signalMu.Unlock()
 				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: sdp}); err != nil {
 					t.Errorf("client SetRemoteDescription: %v", err)
 					return
@@ -72,9 +76,7 @@ func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
 					return
 				}
 				<-webrtc.GatheringCompletePromise(pc)
-				for c.peer == nil {
-					time.Sleep(5 * time.Millisecond)
-				}
+				<-c.peerReady
 				c.mu.Lock()
 				drop := c.drop > 0
 				if drop {
@@ -106,6 +108,8 @@ func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
 	c.mu.Lock()
 	c.peer = p
 	c.mu.Unlock()
+	close(c.peerReady)
+	t.Cleanup(p.Close)
 	return c
 }
 
