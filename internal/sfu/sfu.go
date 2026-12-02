@@ -72,6 +72,9 @@ func New(cfg Config) (*SFU, error) {
 	if err := m.RegisterDefaultCodecs(); err != nil {
 		return nil, err
 	}
+	if err := m.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: audioLevelURI}, webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverDirectionRecvonly); err != nil {
+		return nil, err
+	}
 	ir := &interceptor.Registry{}
 	if err := webrtc.RegisterDefaultInterceptors(m, ir); err != nil {
 		return nil, err
@@ -102,8 +105,9 @@ type Peer struct {
 	pc     *webrtc.PeerConnection
 	signal Signal
 
-	serverMuted atomic.Bool // админ заглушил: звук этого участника никому не пересылается
-	lost        atomic.Bool // соединение потеряно (сеть, зависание), а не выход по своей воле — клиенту стоит перезайти
+	audioMode atomic.Uint32
+	micOff    atomic.Bool
+	lost      atomic.Bool // соединение потеряно (сеть, зависание), а не выход по своей воле — клиенту стоит перезайти
 
 	mu         sync.Mutex
 	closed     bool
@@ -156,7 +160,7 @@ func (s *SFU) Join(roomID, peerID string, signal Signal, onClosed func()) (*Peer
 	})
 
 	pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
-		p.publish(remote, trackLabel(pc, receiver, remote))
+		p.publish(remote, receiver, trackLabel(pc, receiver, remote))
 	})
 
 	// Порядок блокировок: s.mu -> r.mu (как в Close), чтобы пустую комнату не удалили у нас из-под рук.
@@ -231,8 +235,17 @@ func trackLabel(pc *webrtc.PeerConnection, receiver *webrtc.RTPReceiver, remote 
 
 // publish — пришёл трек от участника: создаём локальную копию и раздаём остальным.
 // id трека у получателей — "<id участника>-<label>", по нему клиент отличает экран от камеры.
-func (p *Peer) publish(remote *webrtc.TrackRemote, label string) {
+func (p *Peer) publish(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver, label string) {
 	kind := remote.Kind().String() // "audio" | "video"
+	isOpus := strings.EqualFold(remote.Codec().MimeType, webrtc.MimeTypeOpus)
+	var levelID uint8
+	if kind == "audio" {
+		for _, ext := range receiver.GetParameters().HeaderExtensions {
+			if ext.URI == audioLevelURI {
+				levelID = uint8(ext.ID)
+			}
+		}
+	}
 	local, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, p.ID+"-"+label, p.ID)
 	if err != nil {
 		log.Printf("RTC %s: track: %v", p.ID, err)
@@ -256,10 +269,17 @@ func (p *Peer) publish(remote *webrtc.TrackRemote, label string) {
 		if err != nil {
 			break
 		}
-		if kind == "audio" && p.serverMuted.Load() {
-			continue
+		var writeErr error
+		mode := AudioMode(p.audioMode.Load())
+		switch {
+		case kind != "audio" || mode == AudioNormal:
+			_, writeErr = local.Write(buf[:n])
+		case mode == AudioHum && isOpus && !p.micOff.Load():
+			if pkt := humReplacement(buf[:n], levelID); pkt != nil {
+				writeErr = local.WriteRTP(pkt)
+			}
 		}
-		if _, err := local.Write(buf[:n]); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+		if writeErr != nil && !errors.Is(writeErr, io.ErrClosedPipe) {
 			break
 		}
 	}
@@ -444,8 +464,9 @@ func (p *Peer) RestartICE() {
 // Lost — соединение закрыто из-за сбоя (а не выходом), клиенту стоит зайти заново.
 func (p *Peer) Lost() bool { return p.lost.Load() }
 
-// SetServerMuted включает/выключает серверное заглушение микрофона участника.
-func (p *Peer) SetServerMuted(v bool) { p.serverMuted.Store(v) }
+func (p *Peer) SetAudioMode(mode AudioMode) { p.audioMode.Store(uint32(mode)) }
+
+func (p *Peer) SetMicOff(off bool) { p.micOff.Store(off) }
 
 // wantsLocked — пересылать ли участнику этот трек. Звук — всегда; видео (экран, камеру) — только
 // то, что он сейчас смотрит: иначе браузер принимал бы и декодировал чужие трансляции впустую,

@@ -36,6 +36,7 @@ const P = {
     '<circle cx="9" cy="8" r="4" fill="currentColor"/><path d="M1.5 21a7.5 7.5 0 0 1 15 0z" fill="currentColor"/><circle cx="17" cy="7" r="3" fill="currentColor" opacity=".6"/><path d="M17.5 13a6 6 0 0 1 5 8h-4.5a9 9 0 0 0-2.5-7.5c.6-.3 1.3-.5 2-.5z" fill="currentColor" opacity=".6"/>',
   more: '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  send: '<path d="M3 11.5 21 3l-5.8 18-3.5-8-8.7-1.5Z M11.7 13 21 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
   chevron: '<path d="M7 9l5 5 5-5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   crown: '<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="currentColor"/>',
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/>',

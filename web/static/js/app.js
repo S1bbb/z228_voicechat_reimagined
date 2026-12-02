@@ -204,6 +204,7 @@ function connect() {
     }));
   };
   ws.onmessage = (e) => {
+    if (S.ws !== ws) return;
     let m;
     try {
       m = JSON.parse(e.data);
@@ -343,9 +344,6 @@ function onMessage(m) {
     case "voice-move":
       // админ перетащил нас в другой голосовой канал
       if (voice.active && voice.channelId !== m.channelId) joinVoice(m.channelId);
-      return;
-    case "voice-hum":
-      if (voice.active && voice.channelId === m.channelId && !S.deafened && !S.localMutes[m.nickname.toLowerCase()]) sfx("hum");
       return;
     case "voice-left":
       if (m.joinId && m.joinId !== voice.joinId) return; // хвост прошлого входа
@@ -1110,6 +1108,7 @@ function renderVoiceChannel(root, ch) {
             u.screen ? h("span.live-badge", null, "В ЭФИРЕ") : null,
             u.camera ? h("span", { html: icon("camera", 16), title: "Камера включена" }) : null,
             u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Заглушён администратором", style: { color: "var(--danger)" } }) : null,
+            u.serverHum ? h("span", { html: icon("speaker", 16), title: "Включено мычание" }) : null,
             u.deafened ? h("span", { html: icon("headphonesOff", 16), title: "Звук выключен" }) : u.muted && !u.serverMuted ? h("span", { html: icon("micOff", 16), title: "Микрофон выключен" }) : null,
             S.localMutes[u.nickname.toLowerCase()] ? h("span", { html: icon("speaker", 16), title: "Заглушён вами", style: { opacity: 0.5 } }) : null,
             qualityEl(u.id)
@@ -1196,6 +1195,11 @@ function renderVoicePanel() {
 function renderMembers() {
   const root = $("#members");
   root.innerHTML = "";
+  root.append(h("div.members-mobile-header.only-mobile", null, h("strong", null, "Участники"),
+    h("button.icon-btn.drawer-close", {
+      type: "button", "aria-label": "Закрыть список участников", html: icon("close", 20),
+      onclick: () => setMobileDrawer(""),
+    })));
   // как в Discord: группы по ролям (в порядке ролей), без роли — «В сети»
   const roleOf = (u) => (S.roles || []).find((r) => r.id === (S.userRoles || {})[u.nickname.toLowerCase()]);
   const section = (title, list, color) => {
@@ -1395,6 +1399,10 @@ function messageEl(m, prev) {
     if (mine && !m.poll) actions.append(h("button.icon-btn", { title: "Изменить", html: icon("edit", 20), onclick: () => startEdit(m.id) }));
     if (mine || (can("messages") && !isDm(m.channelId))) actions.append(h("button.icon-btn.danger", { title: "Удалить", html: icon("trash", 20), onclick: (e) => confirmDelete(m, e.shiftKey) }));
     el.append(actions);
+    el.append(h("button.icon-btn.only-mobile.msg-more", {
+      type: "button", "aria-label": "Действия с сообщением", html: icon("more", 18),
+      onclick: (e) => messageMenu(e, m, e.currentTarget),
+    }));
   }
   return el;
 }
@@ -2341,6 +2349,7 @@ function renderStage() {
         "div.tile-label",
         null,
         u.deafened ? h("span", { html: icon("headphonesOff", 16) }) : u.muted || u.serverMuted ? h("span", { html: icon("micOff", 16) }) : null,
+        u.serverHum ? h("span", { html: icon("speaker", 16), title: "Включено мычание" }) : null,
         S.localMutes[u.nickname.toLowerCase()] && !isMe ? h("span", { title: "Заглушён вами" }, "🔇") : null,
         h("span", null, u.nickname + (isMe ? " (вы)" : "")),
         qualityEl(u.id),
@@ -2688,6 +2697,10 @@ function userMenu(e, u) {
     }
     if (can("mute") && !u.offline) {
       menu.append(menuItem("Заглушить для всех", () => (send("server-mute", { sessionId: u.id, value: !u.serverMuted }), closeLayer()), { check: !!u.serverMuted }));
+      if (u.voiceChannelId || u.serverHum) {
+        menu.append(menuItem(u.serverHum ? "Снять мычание" : "Заменить голос мычанием",
+          () => (send("server-hum", { sessionId: u.id, value: !u.serverHum }), closeLayer()), { iconName: "speaker" }));
+      }
       if (u.voiceChannelId) menu.append(menuItem("Отключить от голоса", () => send("disconnect-voice", { sessionId: u.id }), { danger: true }));
     }
     if (can("kick")) menu.append(menuItem("Забанить " + u.nickname, () => banDialog(u), { danger: true }));
@@ -2748,10 +2761,10 @@ function channelMenu(e, ch, anchor = null) {
   popover(menu, anchor, anchor ? { side: "bottom" } : { x: e.clientX, y: e.clientY });
 }
 
-function messageMenu(e, m) {
+function messageMenu(e, m, anchor = null) {
   e.preventDefault();
   const mine = m.author === S.me.nickname;
-  const el = e.currentTarget;
+  const el = e.currentTarget.closest(".msg");
   el.classList.add("menu-open");
   const quick = h(
     "div",
@@ -2766,7 +2779,7 @@ function messageMenu(e, m) {
   if (mine && !m.poll) menu.append(menuItem("Изменить", () => startEdit(m.id), { iconName: "edit" }));
   menu.append(menuItem(m.pinned ? "Открепить" : "Закрепить", () => send("pin", { id: m.id, value: !m.pinned }), { iconName: "pin" }));
   if (mine || (can("messages") && !isDm(m.channelId))) menu.append(h("div.menu-sep"), menuItem("Удалить сообщение", () => confirmDelete(m, e.shiftKey), { danger: true, iconName: "trash" }));
-  popover(menu, null, { x: e.clientX, y: e.clientY });
+  popover(menu, anchor, anchor ? { side: "top" } : { x: e.clientX, y: e.clientY });
 }
 
 function emojiPicker(anchor, onPick, msgEl) {
@@ -4904,7 +4917,6 @@ function logout() {
   leaveVoice();
   if (S.accountToken) send("account-logout");
   clearAccountSession();
-  $("#loginAccountField").hidden = true;
   closeSettings();
   disconnect();
   S.nick = "";
@@ -4942,21 +4954,31 @@ function showIPhoneInstall() {
   });
 }
 
-if (isIPhone) {
-  document.documentElement.classList.add("is-iphone");
+if (isIPhone) document.documentElement.classList.add("is-iphone");
+if (window.visualViewport) {
   const viewport = window.visualViewport;
   const resizeForKeyboard = () => {
     const root = document.documentElement;
-    if (viewport?.scale === 1 && window.innerHeight - viewport.height > 100) {
+    if (mobileLayout.matches && viewport.scale === 1 && window.innerHeight - viewport.height > 100) {
       root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
     } else {
       root.style.removeProperty("--app-height");
     }
   };
-  viewport?.addEventListener("resize", resizeForKeyboard);
+  viewport.addEventListener("resize", resizeForKeyboard);
   window.addEventListener("resize", resizeForKeyboard);
-  $("#loginInstall").onclick = showIPhoneInstall;
 }
+$("#loginInstall").onclick = showIPhoneInstall;
+
+function showLoginKey(show) {
+  $("#loginPasswordField").hidden = !show;
+  $("#loginKeyToggle").hidden = show;
+  $("#loginKeyToggle").setAttribute("aria-expanded", String(show));
+}
+$("#loginKeyToggle").onclick = () => {
+  showLoginKey(true);
+  $("#loginPassword").focus();
+};
 
 function showLogin(error, needPassword, needAccountPassword) {
   $("#app").hidden = true;
@@ -4964,9 +4986,8 @@ function showLogin(error, needPassword, needAccountPassword) {
   banner(null);
   $("#loginNick").value = S.nick || "";
   $("#loginTitle").textContent = S.nick ? "С возвращением!" : "Добро пожаловать!";
-  $("#loginSubtitle").textContent = S.nick ? "Рады видеть тебя снова." : "Придумай ник, чтобы войти.";
-  if (needAccountPassword) $("#loginAccountField").hidden = false;
-  if (needPassword || S.password) $("#loginPasswordField").hidden = false;
+  $("#loginSubtitle").textContent = "Введите ник и пароль аккаунта, если он задан.";
+  showLoginKey(needPassword || !!S.password);
   $("#loginPassword").value = S.password || "";
   const err = $("#loginError");
   err.hidden = !error;
@@ -5013,7 +5034,22 @@ function banner(text, warn) {
 // ============================================================ мобильная раскладка
 
 function closeMobileSidebar() {
-  $("#app").classList.remove("show-sidebar");
+  if ($("#app").classList.contains("show-sidebar")) setMobileDrawer("");
+}
+
+function setMobileDrawer(drawer) {
+  $("#app").classList.toggle("show-sidebar", drawer === "sidebar");
+  $("#app").classList.toggle("show-members", drawer === "members");
+  $("#mobileMenuBtn").setAttribute("aria-expanded", String(drawer === "sidebar"));
+  $("#membersToggle").setAttribute("aria-expanded", String(drawer === "members"));
+  $("#drawerBackdrop").hidden = !drawer;
+}
+
+function setMobileSearch(open) {
+  $("#headerSearch").classList.toggle("mobile-search-open", open);
+  $("#mobileSearchBtn").setAttribute("aria-expanded", String(open));
+  if (open) $("#searchInput").focus();
+  else $("#searchInput").blur();
 }
 
 // ============================================================ ширина панелей
@@ -5080,7 +5116,6 @@ function bindUi() {
   $("#deafBtn").onclick = toggleDeafen;
   $("#stMic").onclick = toggleMute;
   $("#stDeaf").onclick = toggleDeafen;
-  $("#stHum").onclick = () => send("voice-hum");
   $("#settingsBtn").onclick = () => openSettings();
   $("#vpLeave").onclick = leaveVoice;
   $("#stLeave").onclick = leaveVoice;
@@ -5097,15 +5132,20 @@ function bindUi() {
     e.stopPropagation();
     openPins(e.currentTarget);
   };
+  $("#mobileSendBtn").onclick = submitComposer;
+  $("#mobileSearchBtn").onclick = () => setMobileSearch(true);
+  $("#mobileSearchClose").onclick = () => setMobileSearch(false);
   $("#searchInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       openSearch(e.currentTarget.value);
+      if (mobileLayout.matches) setMobileSearch(false);
     }
     if (e.key === "Escape") {
       e.currentTarget.value = "";
       closeSearch();
       e.currentTarget.blur();
+      if (mobileLayout.matches) setMobileSearch(false);
     }
   });
   $("#searchInput").addEventListener("search", (e) => {
@@ -5113,15 +5153,22 @@ function bindUi() {
   });
   $("#membersToggle").onclick = () => {
     const app = $("#app");
-    if (matchMedia("(max-width: 1100px)").matches) app.classList.toggle("show-members");
+    if (mobileLayout.matches) setMobileDrawer(app.classList.contains("show-members") ? "" : "members");
+    else if (matchMedia("(max-width: 1100px)").matches) app.classList.toggle("show-members");
     else {
       $("#members").hidden = !$("#members").hidden;
       $("#membersResizer").hidden = $("#members").hidden;
     }
   };
-  $("#mobileMenuBtn").onclick = () => $("#app").classList.toggle("show-sidebar");
-  $("#main").addEventListener("click", (e) => {
-    if (!e.target.closest("#mobileMenuBtn")) closeMobileSidebar();
+  $("#mobileMenuBtn").onclick = () => setMobileDrawer($("#app").classList.contains("show-sidebar") ? "" : "sidebar");
+  $("#closeChannels").onclick = (event) => {
+    event.stopPropagation();
+    setMobileDrawer("");
+  };
+  $("#drawerBackdrop").onclick = () => setMobileDrawer("");
+  mobileLayout.addEventListener("change", () => {
+    setMobileDrawer("");
+    setMobileSearch(false);
   });
 
   $("#serverHeader").onclick = (e) => {
@@ -5171,6 +5218,7 @@ function bindUi() {
   document.addEventListener("keydown", (e) => {
     if ($(".settings-confirm[open]")) return;
     if (e.key === "Escape") {
+      if (!$("#drawerBackdrop").hidden) setMobileDrawer("");
       if ($("#searchPanel") && !document.querySelector(".modal-backdrop") && !$("#layer").children.length) closeSearch();
       if (!$("#lightbox").hidden) closeLightbox();
       else if ($("#layer").children.length) closeLayer();
@@ -5294,7 +5342,7 @@ readInviteFromUrl();
 // ссылку вставили в уже открытую вкладку — страница не перезагружается, меняется только #
 window.addEventListener("hashchange", () => {
   if (!readInviteFromUrl() || S.ready) return;
-  $("#loginPasswordField").hidden = false;
+  showLoginKey(true);
   $("#loginPassword").value = S.password;
   $("#loginError").hidden = true;
   if (S.nick) {

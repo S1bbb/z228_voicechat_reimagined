@@ -36,6 +36,7 @@ var cmdPerm = map[string]string{
 	"bans":                  PermKick,
 	"disconnect-voice":      PermMute,
 	"server-mute":           PermMute,
+	"server-hum":            PermMute,
 	"move-voice":            PermMute,
 	"invites":               PermInvites,
 	"invite-create":         PermInvites,

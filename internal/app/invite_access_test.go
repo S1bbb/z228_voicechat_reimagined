@@ -62,3 +62,36 @@ func TestInviteAccessSurvivesRevocation(t *testing.T) {
 		t.Fatal("revoked invite let an uninvited device enter")
 	}
 }
+
+func TestPasswordProtectedServerAdmitsAccountAcrossDevices(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Hub{
+		opts: Options{Store: st, ServerPassword: "test-server-key"}, guard: newGuard(),
+		sessions: make(map[string]*session), passwordSlots: make(chan struct{}, 1),
+	}
+	ctx := context.Background()
+	const password = "пароль для двух устройств"
+	if _, err := st.Seen(ctx, "Алиса"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAccountPassword(ctx, "Алиса", hashAccountPassword(password)); err != nil {
+		t.Fatal(err)
+	}
+	device := func() *session { return &session{ip: "127.0.0.1", out: make(chan []byte, 16)} }
+	hello := &inMsg{Nickname: "Алиса", ClientID: "test-device-one", AccountPassword: password}
+	if h.register(device(), hello) {
+		t.Fatal("account entered a closed server before admitting a key")
+	}
+	hello.Password = "test-server-key"
+	if !h.register(device(), hello) {
+		t.Fatal("account could not enter using the configured server key")
+	}
+	hello.ClientID, hello.Password = "test-device-two", ""
+	if !h.register(device(), hello) || len(h.sessions) != 2 {
+		t.Fatal("admitted account could not sign in simultaneously on a second device")
+	}
+}

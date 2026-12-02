@@ -24,7 +24,7 @@
   <body>
     <!-- Вход -->
     <div id="login" class="login" hidden>
-      <form id="loginForm" class="login-card" autocomplete="off">
+      <form id="loginForm" class="login-card">
         <img src="/logo.png" class="login-logo" width="80" height="80" alt="" />
         <div class="login-brand">ZALUPA228</div>
         <h1 id="loginTitle">С возвращением!</h1>
@@ -33,15 +33,16 @@
           <span>Ник</span>
           <input id="loginNick" name="username" maxlength="32" autocomplete="username" required />
         </label>
-        <label class="field" id="loginAccountField" hidden>
+        <label class="field" id="loginAccountField">
           <span>Пароль аккаунта</span>
-          <input id="loginAccountPassword" type="password" maxlength="256" autocomplete="current-password" />
+          <input id="loginAccountPassword" name="password" type="password" maxlength="256" autocomplete="current-password" placeholder="Если задан" />
         </label>
+        <button id="loginKeyToggle" class="login-key-toggle" type="button" aria-controls="loginPasswordField" aria-expanded="false">Ввести ключ сервера</button>
         <label class="field" id="loginPasswordField" hidden>
-          <span>Ключ доступа</span>
-          <input id="loginPassword" type="password" autocomplete="off" placeholder="из ссылки-приглашения" />
+          <span>Ключ сервера</span>
+          <input id="loginPassword" type="password" autocomplete="off" placeholder="Пароль сервера или код приглашения" />
         </label>
-        <p id="loginError" class="form-error" hidden></p>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Войти</button>
         <p class="muted small" id="loginHint"></p>
         <button class="login-app small login-mode" id="loginInstall" type="button" hidden>Добавить на экран «Домой»</button>
@@ -51,6 +52,7 @@
 
     <!-- Приложение -->
     <div id="app" class="app" hidden>
+      <button id="drawerBackdrop" class="drawer-backdrop" type="button" aria-label="Закрыть панель" tabindex="-1" hidden></button>
       <aside class="sidebar" id="sidebar">
         <header class="server-header" id="serverHeader" tabindex="0">
           <img src="/logo.png" class="server-logo" width="32" height="32" alt="" />
@@ -59,6 +61,7 @@
             <span id="serverSlogan" class="server-slogan">кто не с нами - сосите хуй</span>
           </span>
           <span class="server-header-chev" data-icon="chevron"></span>
+          <button class="icon-btn only-mobile drawer-close" id="closeChannels" type="button" data-icon="close" aria-label="Закрыть каналы"></button>
         </header>
         <div class="server-menu" id="serverMenu" hidden></div>
         <div class="channels" id="channels"></div>
@@ -93,17 +96,19 @@
 
       <main class="main" id="main">
         <header class="main-header">
-          <button class="icon-btn only-mobile" id="mobileMenuBtn" data-icon="menu" title="Каналы"></button>
+          <button class="icon-btn only-mobile" id="mobileMenuBtn" data-icon="menu" title="Каналы" aria-controls="sidebar" aria-expanded="false"></button>
           <span class="main-header-icon" id="headerIcon"></span>
           <h2 id="headerTitle"></h2>
           <span class="main-header-topic" id="headerTopic"></span>
           <div class="spacer"></div>
           <button class="icon-btn" id="pinsBtn" title="Закреплённые сообщения" data-icon="pin"></button>
-          <label class="header-search" id="headerSearch">
-            <input id="searchInput" type="search" placeholder="Поиск" autocomplete="off" maxlength="100" />
+          <button class="icon-btn only-mobile" id="mobileSearchBtn" type="button" data-icon="search" aria-label="Поиск" aria-controls="headerSearch" aria-expanded="false"></button>
+          <div class="header-search" id="headerSearch">
+            <input id="searchInput" type="search" aria-label="Поиск сообщений" placeholder="Поиск" autocomplete="off" maxlength="100" />
             <span data-icon="search"></span>
-          </label>
-          <button class="icon-btn" id="membersToggle" title="Участники" data-icon="users"></button>
+            <button class="icon-btn only-mobile" id="mobileSearchClose" type="button" data-icon="close" aria-label="Закрыть поиск"></button>
+          </div>
+          <button class="icon-btn" id="membersToggle" title="Участники" data-icon="users" aria-controls="members"></button>
         </header>
 
         <div class="main-body">
@@ -118,6 +123,7 @@
                 <button class="icon-btn composer-attach" id="attachBtn" title="Прикрепить файл" data-icon="plusCircle"></button>
                 <textarea id="composerInput" rows="1" placeholder="Написать…" maxlength="4000"></textarea>
                 <button class="icon-btn" id="emojiBtn" title="Эмодзи" data-icon="smile"></button>
+                <button class="icon-btn only-mobile composer-send" id="mobileSendBtn" type="button" aria-label="Отправить сообщение" data-icon="send"></button>
               </div>
               <div class="typing" id="typing"></div>
               <input type="file" id="fileInput" multiple hidden />
@@ -130,7 +136,6 @@
             <div class="stage-controls" id="stageControls">
               <button class="round-btn" id="stMic" title="Микрофон"></button>
               <button class="round-btn" id="stDeaf" title="Звук"></button>
-              <button class="round-btn" id="stHum" title="Мычание" aria-label="Мычание" data-icon="speaker"></button>
               <button class="round-btn" id="stCamera" title="Камера" data-icon="camera"></button>
               <button class="round-btn" id="stScreen" title="Демонстрация экрана" data-icon="screen"></button>
               <button class="round-btn danger" id="stLeave" title="Отключиться" data-icon="hangup"></button>

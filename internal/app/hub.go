@@ -52,9 +52,9 @@ type Hub struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session // по id сессии
-	mutedBy  map[string]bool     // ники, заглушённые админом (до перезапуска сервера)
-	guard    *guard              // защита от перебора ключа и пароля админа
-	certSPKI string              // отпечаток ключа TLS-сертификата для десктоп-приложения ("" — не нужен)
+	audioBy  map[string]sfu.AudioMode
+	guard    *guard // защита от перебора ключа и пароля админа
+	certSPKI string // отпечаток ключа TLS-сертификата для десктоп-приложения ("" — не нужен)
 	ai       *aiState
 }
 
@@ -66,7 +66,7 @@ func (h *Hub) SetCertSPKI(pin string) {
 }
 
 func NewHub(opts Options) *Hub {
-	h := &Hub{opts: opts, sessions: map[string]*session{}, mutedBy: map[string]bool{}, guard: newGuard(), ai: newAIState()}
+	h := &Hub{opts: opts, sessions: map[string]*session{}, audioBy: map[string]sfu.AudioMode{}, guard: newGuard(), ai: newAIState()}
 	h.loadChannelCreatePolicy()
 	h.passwordSlots = make(chan struct{}, 4)
 	go h.voiceTouchLoop()
@@ -95,7 +95,7 @@ type session struct {
 	deafened     bool
 	screen       bool
 	camera       bool
-	serverMuted  bool    // заглушён админом (держится до переподключения ника)
+	audioMode    sfu.AudioMode
 	qRTT         int     // качество связи с сервером по словам клиента: пинг, мс (-1 — нет данных)
 	qLoss        float64 // потери пакетов, %
 	qJitter      int
@@ -111,7 +111,6 @@ type session struct {
 
 	ip         string
 	inviteCode string // по какому ключу-приглашению вошёл ("" — общий ключ или сервер открыт)
-	lastHum    time.Time
 }
 
 type inMsg struct {
@@ -168,6 +167,7 @@ type userView struct {
 	Camera       bool     `json:"camera"`
 	Admin        bool     `json:"admin"`
 	ServerMuted  bool     `json:"serverMuted"`
+	ServerHum    bool     `json:"serverHum"`
 	Quality      *quality `json:"quality,omitempty"`
 }
 
@@ -353,6 +353,7 @@ func normalizeNick(n string) (string, bool) {
 func (h *Hub) register(s *session, m *inMsg) bool {
 	ctx := context.Background()
 	inviteCode := ""
+	keyAccepted := false
 	clientID := strings.TrimSpace(m.ClientID)
 	if len(clientID) < 8 || len(clientID) > 64 {
 		s.send("hello-rejected", map[string]any{"reason": "client", "message": "Некорректный clientId."})
@@ -401,6 +402,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 			return false
 		}
 		inviteCode = code
+		keyAccepted = true
 	}
 	if verified && token == "" {
 		token = randomHex(32)
@@ -423,7 +425,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 			replaced = append(replaced, current)
 		}
 	}
-	if inviteCode != "" || (admitted && verified) {
+	if inviteCode != "" || (verified && (admitted || keyAccepted)) {
 		if err := h.opts.Store.GrantInviteAccess(ctx, clientID, nick, verified); err != nil {
 			h.mu.Unlock()
 			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось сохранить доступ к серверу."})
@@ -437,7 +439,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	s.admin = adminByToken
 	s.accountToken = token
 	s.accountVerified = token != ""
-	s.serverMuted = h.mutedBy[key]
+	s.audioMode = h.audioBy[key]
 	s.mediaToken = randomHex(24)
 	h.sessions[s.id] = s
 	h.mu.Unlock()
@@ -565,7 +567,8 @@ func (h *Hub) usersLocked() []userView {
 	for _, s := range h.sessions {
 		out = append(out, userView{
 			ID: s.id, Nickname: s.nickname, VoiceChannel: s.voiceChannel,
-			Muted: s.muted, Deafened: s.deafened, Screen: s.screen, Camera: s.camera, Admin: s.admin, ServerMuted: s.serverMuted, Quality: s.qualityLocked(),
+			Muted: s.muted, Deafened: s.deafened, Screen: s.screen, Camera: s.camera, Admin: s.admin,
+			ServerMuted: s.audioMode == sfu.AudioMuted, ServerHum: s.audioMode == sfu.AudioHum, Quality: s.qualityLocked(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Nickname) < strings.ToLower(out[j].Nickname) })
@@ -840,25 +843,6 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			peer.Close() // onClosed обновит присутствие
 		}
 
-	case "voice-hum":
-		h.mu.Lock()
-		channelID := s.voiceChannel
-		if channelID == 0 || s.serverMuted || time.Since(s.lastHum) < 4*time.Second {
-			h.mu.Unlock()
-			return
-		}
-		s.lastHum = time.Now()
-		var listeners []*session
-		for _, current := range h.sessions {
-			if current.voiceChannel == channelID && !current.deafened {
-				listeners = append(listeners, current)
-			}
-		}
-		h.mu.Unlock()
-		for _, listener := range listeners {
-			listener.send("voice-hum", map[string]any{"nickname": s.nickname, "channelId": channelID})
-		}
-
 	case "voice-state":
 		h.mu.Lock()
 		if m.Muted != nil {
@@ -866,6 +850,9 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		}
 		if m.Deafened != nil {
 			s.deafened = *m.Deafened
+		}
+		if s.peer != nil {
+			s.peer.SetMicOff(s.muted || s.deafened)
 		}
 		if m.Screen != nil {
 			s.screen = *m.Screen && s.voiceChannel != 0
@@ -986,7 +973,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			return
 		}
 		h.handleFolders(s, m)
-	case "channel-access", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "move-voice",
+	case "channel-access", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "server-hum", "move-voice",
 		"account-password-set", "channel-create-policy",
 		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "role-label-visibility", "backup-download",
 		"ban", "unban", "bans", "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":
@@ -1087,7 +1074,8 @@ func (h *Hub) voiceJoin(s *session, channelID int64, joinID string) {
 		return
 	}
 	h.mu.Lock()
-	peer.SetServerMuted(s.serverMuted)
+	peer.SetAudioMode(s.audioMode)
+	peer.SetMicOff(s.muted || s.deafened)
 	s.peer = peer
 	s.voiceChannel = channelID
 	s.screen = false
@@ -1207,19 +1195,24 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 		}
 		target.send("voice-move", map[string]any{"channelId": ch.ID, "by": s.nickname})
 		return
-	case "server-mute":
+	case "server-mute", "server-hum":
 		h.mu.Lock()
 		target := h.sessions[m.SessionID]
 		if target != nil {
+			mode := sfu.AudioMuted
+			if m.Type == "server-hum" {
+				mode = sfu.AudioHum
+			}
+			key := strings.ToLower(target.nickname)
 			if m.Value {
-				h.mutedBy[strings.ToLower(target.nickname)] = true
-			} else {
-				delete(h.mutedBy, strings.ToLower(target.nickname))
+				h.audioBy[key] = mode
+			} else if h.audioBy[key] == mode {
+				delete(h.audioBy, key)
 			}
 			for _, current := range h.sessionsForNickLocked(target.nickname) {
-				current.serverMuted = m.Value
+				current.audioMode = h.audioBy[key]
 				if current.peer != nil {
-					current.peer.SetServerMuted(m.Value)
+					current.peer.SetAudioMode(current.audioMode)
 				}
 			}
 		}

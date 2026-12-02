@@ -1,12 +1,14 @@
 package sfu
 
 import (
+	"bytes"
 	"net"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -39,12 +41,17 @@ func newTestSFU(t *testing.T) *SFU {
 	return s
 }
 
-func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
+func newTestClient(t *testing.T, s *SFU, room, id string, tracks ...webrtc.TrackLocal) *testClient {
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pc.Close() })
+	for _, track := range tracks {
+		if _, err := pc.AddTrack(track); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c := &testClient{t: t, pc: pc}
 	answered := make(chan struct{}, 16)
 	signal := func(typ string, payload map[string]any) {
@@ -107,6 +114,72 @@ func newTestClient(t *testing.T, s *SFU, room, id string) *testClient {
 	c.peer = p
 	c.mu.Unlock()
 	return c
+}
+
+func TestServerHumReplacesAudioOnTheReceivingPeer(t *testing.T) {
+	s := newTestSFU(t)
+	mic, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{
+		MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+	}, "mic", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	speaker := newTestClient(t, s, "hum", "speaker", mic)
+	listener := newTestClient(t, s, "hum", "listener")
+	speaker.peer.SetAudioMode(AudioHum)
+	var received = make(chan *rtp.Packet, 32)
+	listener.pc.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		for {
+			pkt, _, err := track.ReadRTP()
+			if err != nil {
+				return
+			}
+			select {
+			case received <- pkt:
+			default:
+			}
+		}
+	})
+	waitFor(t, "voice connection", 10*time.Second, func() bool {
+		return speaker.pc.ConnectionState() == webrtc.PeerConnectionStateConnected &&
+			listener.pc.ConnectionState() == webrtc.PeerConnectionStateConnected
+	})
+	var seq uint16
+	raw := []byte{0xf8, 0x33, 0x54, 0x76, 0x98}
+	next := func() *rtp.Packet {
+		t.Helper()
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case pkt := <-received:
+				return pkt
+			case <-tick.C:
+				seq++
+				if err := mic.WriteRTP(&rtp.Packet{
+					Header:  rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 960},
+					Payload: raw,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case <-timeout:
+				t.Fatal("no audio reached the listener")
+			}
+		}
+	}
+	pkt := next()
+	want := humPackets[8][(pkt.Timestamp/120)%uint32(len(humFrames))]
+	if !bytes.Equal(pkt.Payload, want) || bytes.Equal(pkt.Payload, raw) {
+		t.Fatalf("unexpected payload with filtering enabled: %x", pkt.Payload)
+	}
+	speaker.peer.SetAudioMode(AudioNormal)
+	for attempts := 0; attempts < 10; attempts++ {
+		if bytes.Equal(next().Payload, raw) {
+			return
+		}
+	}
+	t.Fatal("removing the filter did not restore the original payload")
 }
 
 func (c *testClient) offerCount() int {
