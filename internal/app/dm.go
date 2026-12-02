@@ -35,8 +35,10 @@ func (h *Hub) broadcastIn(channelID int64, typ string, payload map[string]any, e
 		h.mu.Lock()
 		list := make([]*session, 0, len(members))
 		for _, n := range members {
-			if t := h.byNick[n]; t != nil && t != except {
-				list = append(list, t)
+			for _, t := range h.sessionsForNickLocked(n) {
+				if t != except {
+					list = append(list, t)
+				}
 			}
 		}
 		h.mu.Unlock()
@@ -55,9 +57,9 @@ func (h *Hub) broadcastIn(channelID int64, typ string, payload map[string]any, e
 // sendDMs отправляет человеку (если он в сети) список его личных каналов.
 func (h *Hub) sendDMs(nickKey string) {
 	h.mu.Lock()
-	t := h.byNick[nickKey]
+	targets := h.sessionsForNickLocked(nickKey)
 	h.mu.Unlock()
-	if t == nil {
+	if len(targets) == 0 {
 		return
 	}
 	list, err := h.opts.Store.DMsOf(context.Background(), nickKey)
@@ -65,7 +67,9 @@ func (h *Hub) sendDMs(nickKey string) {
 		log.Printf("dms: %v", err)
 		return
 	}
-	t.send("dms", map[string]any{"dms": list})
+	for _, target := range targets {
+		target.send("dms", map[string]any{"dms": list})
+	}
 }
 
 // openDM — команда dm-open {name}: найти или создать ЛС с человеком.

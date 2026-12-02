@@ -563,6 +563,7 @@ pub fn run() {
                 ("main", WindowEvent::CloseRequested { api, .. }) => {
                     // крестик сворачивает в трей; выход — через меню трея
                     api.prevent_close();
+                    emit_page(app, json!({ "type": "voice-leave" }));
                     if let Some(w) = app.get_webview_window("main") {
                         hide_main(&w);
                     }
@@ -571,7 +572,7 @@ pub fn run() {
                     if !c.tray_hint_shown {
                         c.tray_hint_shown = true;
                         let _ = config::save(&c);
-                        notify(app, "ZALUPA228 работает в трее. Голос и горячие клавиши продолжают работать. Выход — правой кнопкой по значку.");
+                        notify(app, "ZALUPA228 работает в трее. Голосовая связь завершена. Выход — правой кнопкой по значку.");
                     }
                 }
                 ("connect", WindowEvent::CloseRequested { api, .. }) if state(app).selfhost_busy.load(Ordering::Acquire) => {

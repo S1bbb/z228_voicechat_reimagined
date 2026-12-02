@@ -15,8 +15,8 @@ import (
 	"zalupa228local/internal/store"
 )
 
-// Ключи доступа. Сервер закрыт, если задан общий ключ (SERVER_PASSWORD / -password)
-// или админ создал хотя бы один ключ-приглашение. Пока ключей нет — вход открыт.
+// Создание приглашения закрывает вход для новых аккаунтов. Аккаунты, которые
+// уже приняли приглашение, сохраняют доступ при истечении или отзыве ссылки.
 
 const (
 	failWindow = 10 * time.Minute
@@ -92,18 +92,18 @@ func (h *Hub) accessRequired(ctx context.Context) bool {
 	if h.opts.ServerPassword != "" {
 		return true
 	}
-	n, err := h.opts.Store.InviteCount(ctx)
+	required, err := h.opts.Store.InviteRequired(ctx)
 	if err != nil {
 		log.Printf("invites: %v", err)
 		return true // при ошибке БД лучше закрыться, чем открыться
 	}
-	return n > 0
+	return required
 }
 
 const msgBadKey = "Неверный ключ доступа."
 
 // checkKey проверяет ключ; возвращает код приглашения ("" для общего ключа) и текст отказа ("" — пускаем).
-func (h *Hub) checkKey(ctx context.Context, key, clientID, nick string) (string, string) {
+func (h *Hub) checkKey(ctx context.Context, key, clientID, nick string, verified bool) (string, string) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return "", msgBadKey
@@ -112,7 +112,7 @@ func (h *Hub) checkKey(ctx context.Context, key, clientID, nick string) (string,
 		return "", ""
 	}
 	code := strings.ToLower(key)
-	res, err := h.opts.Store.UseInvite(ctx, code, clientID, nick)
+	res, err := h.opts.Store.UseInvite(ctx, code, clientID, nick, verified)
 	if err != nil {
 		log.Printf("invite: %v", err)
 		return "", msgBadKey
@@ -178,23 +178,6 @@ func (h *Hub) handleInvites(s *session, m *inMsg) {
 			return
 		}
 		log.Printf("%s удалил ключ доступа", s.nickname)
-		// всех, кто вошёл по отозванному ключу, отключаем
-		h.mu.Lock()
-		var victims []*session
-		for _, x := range h.sessions {
-			if x.inviteCode == code && x != s {
-				victims = append(victims, x)
-			}
-		}
-		h.mu.Unlock()
-		for _, v := range victims {
-			v.send("kicked", map[string]any{"message": "Ваш ключ доступа отозван администратором.", "reason": "key"})
-			go func(v *session) {
-				time.Sleep(200 * time.Millisecond)
-				h.dropSession(v)
-				h.broadcastPresence()
-			}(v)
-		}
 	}
 	h.sendInvites(s)
 }

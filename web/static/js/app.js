@@ -124,6 +124,17 @@ function saveSettings() {
 }
 
 const userById = (id) => S.users.find((u) => u.id === id);
+function onlineMembers() {
+  const members = new Map();
+  for (const user of S.users) {
+    const key = user.nickname.toLowerCase();
+    const current = members.get(key);
+    if (!current || user.id === S.me?.id || (current.id !== S.me?.id && user.voiceChannelId && !current.voiceChannelId)) {
+      members.set(key, user);
+    }
+  }
+  return [...members.values()];
+}
 const channelById = (id) => S.channels.find((c) => c.id === id) || dmChannel(id);
 // личный канал в виде канала: {id, kind: "dm", name: собеседник}
 const dmChannel = (id) => {
@@ -259,7 +270,6 @@ function onMessage(m) {
       return;
     case "kicked":
       if (m.reason === "account") clearAccountSession();
-      lsSet("z228.voice", 0);
       disconnect();
       if (m.reason === "key" || m.reason === "banned") {
         S.password = "";
@@ -334,6 +344,9 @@ function onMessage(m) {
       // админ перетащил нас в другой голосовой канал
       if (voice.active && voice.channelId !== m.channelId) joinVoice(m.channelId);
       return;
+    case "voice-hum":
+      if (voice.active && voice.channelId === m.channelId && !S.deafened && !S.localMutes[m.nickname.toLowerCase()]) sfx("hum");
+      return;
     case "voice-left":
       if (m.joinId && m.joinId !== voice.joinId) return; // хвост прошлого входа
       if (m.reconnect && voice.active) {
@@ -341,7 +354,7 @@ function onMessage(m) {
         voice.rejoin();
         return;
       }
-      lsSet("z228.voice", 0); // отключил админ или удалили канал — автоматически не возвращаемся
+      S.rejoinVoiceId = 0;
       if (voice.active) {
         voice.leave(false);
         sfx("leave");
@@ -506,18 +519,6 @@ function onReady(m) {
     const id = S.rejoinVoiceId;
     S.rejoinVoiceId = 0;
     joinVoice(id, true);
-  } else if (!S.autoRejoinTried) {
-    // первый вход после загрузки страницы: возвращаемся в голос, где были до F5/закрытия браузера
-    S.autoRejoinTried = true;
-    const last = lsGet("z228.voice", 0);
-    const ch = channelById(last);
-    if (ch && ch.kind === "voice") {
-      joinVoice(last, true).then(() => {
-        // в приложении автовоспроизведение разрешено флагом WebView2 — звук играет без клика
-        const active = isDesktop || (navigator.userActivation ? navigator.userActivation.hasBeenActive : true);
-        if (!active) banner("Вы снова в «" + ch.name + "». Нажмите в любом месте окна, чтобы включить звук.", true);
-      });
-    }
   }
 }
 
@@ -766,7 +767,7 @@ function selectText(id, keepView = false) {
   if (S.view === "text") {
     renderMessages({ toBottom: true });
     markRead(id);
-    if (!matchMedia("(max-width: 760px)").matches) $("#composerInput").focus();
+    if (!mobileLayout.matches) $("#composerInput").focus();
   }
 }
 
@@ -799,7 +800,6 @@ async function joinVoice(id, silent = false) {
     return;
   }
   if (!silent) playSfx("join");
-  lsSet("z228.voice", id); // после F5 или перезапуска браузера вернёмся сюда же
   send("voice-state", { muted: S.muted, deafened: S.deafened, screen: false });
 }
 
@@ -816,8 +816,8 @@ async function rejoinVoice(id) {
 }
 
 function leaveVoice() {
+  S.rejoinVoiceId = 0;
   if (!voice.active) return;
-  lsSet("z228.voice", 0);
   voice.leave(true);
   playSfx("leave");
   S.voiceChannelId = 0;
@@ -1219,8 +1219,9 @@ function renderMembers() {
       );
     }
   };
-  for (const r of S.roles || []) section(r.name, S.users.filter((u) => roleOf(u) === r), r.color);
-  section("В сети", S.users.filter((u) => !roleOf(u)));
+  const members = onlineMembers();
+  for (const r of S.roles || []) section(r.name, members.filter((u) => roleOf(u) === r), r.color);
+  section("В сети", members.filter((u) => !roleOf(u)));
 
   // кто бывал на сервере, но сейчас не в сети
   const online = new Set(S.users.map((u) => u.nickname.toLowerCase()));
@@ -2588,7 +2589,7 @@ async function audioMenu(e, focus = "") {
 }
 
 function userMenuByNick(e, nick) {
-  const u = S.users.find((x) => x.nickname === nick);
+  const u = onlineMembers().find((x) => x.nickname === nick);
   userMenu(e, u || { id: "", nickname: nick, offline: true });
 }
 
@@ -3279,7 +3280,7 @@ function renderSettings() {
       settingsSection = id;
       settingsIndex = false;
       renderSettings();
-      if (matchMedia("(max-width: 760px)").matches) $(".settings-back", settingsEl)?.focus();
+      if (mobileLayout.matches) $(".settings-back", settingsEl)?.focus();
     },
   }, h("span.settings-nav-icon", { html: icon(iconName, 18) }), h("span", null, label));
   const switchGroup = (server) => {
@@ -4118,9 +4119,10 @@ function settingsChannels(c) {
 
 function settingsOnline(c) {
   if (!can("mute") && !can("kick")) return;
-  c.append(h("h3", null, `В сети — ${S.users.length}`));
+  const members = onlineMembers();
+  c.append(h("h3", null, `В сети — ${members.length}`));
   const ul = h("div.admin-list");
-  for (const u of S.users) {
+  for (const u of members) {
     const isMe = u.id === S.me.id;
     ul.append(
       h(
@@ -4527,7 +4529,7 @@ function settingsAccess(c) {
       "div.info-box",
       { style: { borderLeftColor: info.required ? "var(--success)" : "var(--warning)", marginBottom: "12px" } },
       info.required
-        ? "🔒 Вход только по ключу. Без ссылки-приглашения на сервер не зайти — ни людям, ни ботам."
+        ? "Новые участники входят по ключу. Приглашённые участники сохраняют доступ после отзыва ссылки."
         : "🔓 Сервер открыт: зайти может любой, кто знает адрес. Создайте ключ — и вход станет только по приглашению.",
       info.master ? h("div.small", { style: { marginTop: "6px" } }, "Также действует общий ключ из настроек сервера (SERVER_PASSWORD).") : null
     )
@@ -4550,7 +4552,7 @@ function settingsAccess(c) {
           onclick: () =>
             modal({
               title: "Отозвать ключ",
-              body: h("p", null, `Ключ «${inv.label || "Без названия"}» перестанет работать, а все, кто сейчас зашёл по нему, будут отключены.`),
+              body: h("p", null, `Ключ «${inv.label || "Без названия"}» перестанет принимать новых участников. У тех, кто уже вошёл, доступ сохранится.`),
               okText: "Отозвать",
               danger: true,
               onOk: () => send("invite-delete", { text: inv.code }),
@@ -4899,10 +4901,10 @@ function clearAccountSession() {
 }
 
 function logout() {
+  leaveVoice();
   if (S.accountToken) send("account-logout");
   clearAccountSession();
   $("#loginAccountField").hidden = true;
-  lsSet("z228.voice", 0);
   closeSettings();
   disconnect();
   S.nick = "";
@@ -4918,9 +4920,43 @@ function applyTheme() {
   document.documentElement.dataset.design = DESIGNS.some(([id]) => id === d) ? d : "classic";
   const p = S.settings.palette;
   document.documentElement.dataset.palette = PALETTES.some(([id]) => id === p) ? p : "default";
+  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg-tertiary").trim();
 }
 
 // ============================================================ вход
+
+const isIPhone = !isDesktop && /iPhone|iPod/.test(navigator.userAgent);
+const isHomeScreen = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+const mobileLayout = matchMedia("(max-width: 760px), (max-width: 1000px) and (hover: none) and (orientation: landscape)");
+
+function showIPhoneInstall() {
+  modal({
+    title: "Добавить на экран «Домой»",
+    body: h("ol.install-steps", null,
+      h("li", null, "Откройте чат в Safari и нажмите «Поделиться»."),
+      h("li", null, "Выберите «На экран “Домой”»."),
+      h("li", null, "Включите «Открыть как веб-приложение», если есть такой переключатель, и нажмите «Добавить».")
+    ),
+    okText: "Понятно",
+    cancelText: null,
+  });
+}
+
+if (isIPhone) {
+  document.documentElement.classList.add("is-iphone");
+  const viewport = window.visualViewport;
+  const resizeForKeyboard = () => {
+    const root = document.documentElement;
+    if (viewport?.scale === 1 && window.innerHeight - viewport.height > 100) {
+      root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
+    } else {
+      root.style.removeProperty("--app-height");
+    }
+  };
+  viewport?.addEventListener("resize", resizeForKeyboard);
+  window.addEventListener("resize", resizeForKeyboard);
+  $("#loginInstall").onclick = showIPhoneInstall;
+}
 
 function showLogin(error, needPassword, needAccountPassword) {
   $("#app").hidden = true;
@@ -4935,9 +4971,10 @@ function showLogin(error, needPassword, needAccountPassword) {
   const err = $("#loginError");
   err.hidden = !error;
   err.textContent = error || "";
-  $("#loginHint").textContent = window.isSecureContext ? "" : "⚠ Страница открыта по HTTP — микрофон будет недоступен. Используйте https://";
-  $("#loginApp").hidden = isDesktop;
-  setTimeout(() => (needAccountPassword ? $("#loginAccountPassword") : needPassword ? $("#loginPassword") : $("#loginNick")).focus());
+  $("#loginHint").textContent = window.isSecureContext ? "" : "Чтобы пользоваться микрофоном, откройте чат по HTTPS.";
+  $("#loginApp").hidden = isDesktop || isIPhone;
+  $("#loginInstall").hidden = !isIPhone || isHomeScreen();
+  if (!isIPhone) setTimeout(() => (needAccountPassword ? $("#loginAccountPassword") : needPassword ? $("#loginPassword") : $("#loginNick")).focus());
 }
 
 $("#loginForm").addEventListener("submit", (e) => {
@@ -5043,6 +5080,7 @@ function bindUi() {
   $("#deafBtn").onclick = toggleDeafen;
   $("#stMic").onclick = toggleMute;
   $("#stDeaf").onclick = toggleDeafen;
+  $("#stHum").onclick = () => send("voice-hum");
   $("#settingsBtn").onclick = () => openSettings();
   $("#vpLeave").onclick = leaveVoice;
   $("#stLeave").onclick = leaveVoice;
@@ -5112,7 +5150,8 @@ function bindUi() {
           ]
         : []),
       menuItem("Статистика голоса", statsDialog, { iconName: "chart" }),
-      ...(isDesktop ? [] : [menuItem("Приложение для Windows", desktopAppDialog, { iconName: "download" })]),
+      ...(isIPhone && !isHomeScreen() ? [menuItem("Добавить на экран «Домой»", showIPhoneInstall, { iconName: "download" })] : []),
+      ...(isDesktop || isIPhone ? [] : [menuItem("Приложение для Windows", desktopAppDialog, { iconName: "download" })]),
       menuItem("Настройки", () => openSettings(), { iconName: "gear" }),
       menuItem("Поддержать", () => openSettings("donate"), { iconName: "heart" }),
       h("div.menu-sep"),
@@ -5223,8 +5262,18 @@ function bindUi() {
     if ($("#connBanner").textContent.includes("включить звук")) banner(null);
   });
 
-  window.addEventListener("beforeunload", () => {
-    if (S.ws) S.ws.close();
+  let resumeAfterPageShow = false;
+  window.addEventListener("pagehide", (e) => {
+    resumeAfterPageShow = e.persisted && S.wsWanted;
+    S.rejoinVoiceId = 0;
+    if (voice.active) voice.leave(true);
+    disconnect();
+  });
+  window.addEventListener("pageshow", () => {
+    if (resumeAfterPageShow) {
+      resumeAfterPageShow = false;
+      connect();
+    }
   });
 
   bindComposer();
@@ -5267,7 +5316,7 @@ $("#loginApp").onclick = (e) => {
 
 bindUi();
 applyTheme();
-initDesktop({ S, voice, toggleMute, toggleDeafen, sfx, saveSettings, toast });
+initDesktop({ S, voice, toggleMute, toggleDeafen, leaveVoice, sfx, saveSettings, toast });
 if (S.nick) {
   connect();
 } else {

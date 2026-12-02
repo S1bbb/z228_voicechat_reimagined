@@ -315,7 +315,34 @@ a:hover {
 .app {
   display: flex;
   height: 100vh;
-  height: 100dvh;
+  height: var(--app-height, 100dvh);
+}
+
+.install-steps { padding-inline-start: 24px; }
+.install-steps li + li { margin-top: 10px; }
+#loginInstall { display: block; min-height: 44px; margin-inline: auto; }
+
+.is-iphone {
+  & .app, & .settings, & .login, & .modal-backdrop {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  & .settings, & .login, & .modal-backdrop {
+    bottom: auto;
+    height: var(--app-height, 100dvh);
+  }
+  & .login {
+    overflow-y: auto;
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  & .login-card { padding: 20px; }
+  & .modal-backdrop { overflow: auto; }
+  & :is(input:not([type=range]), textarea, select) { font-size: 16px; }
+  & :is(.main-header, .user-panel, .composer, .settings-toolbar) button:not([hidden]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .sidebar {
@@ -1582,6 +1609,7 @@ a:hover {
 
 .stage-controls {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
   padding: 12px 16px 20px;
@@ -2432,7 +2460,7 @@ a:hover {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 1000px) and (hover: none) and (orientation: landscape) {
   .only-mobile {
     display: inline-flex;
   }
@@ -2449,6 +2477,16 @@ a:hover {
   }
   .app.show-sidebar .sidebar {
     transform: none;
+  }
+  .is-iphone .sidebar {
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    bottom: auto;
+    height: var(--app-height, 100dvh);
+  }
+  .is-iphone .app.show-members .members {
+    top: calc(48px + env(safe-area-inset-top));
+    bottom: env(safe-area-inset-bottom);
+    right: env(safe-area-inset-right);
   }
   .msg {
     padding-left: 64px;
@@ -3225,7 +3263,7 @@ body.dragging-user .channel {
     border-radius: 30%;
   }
 }
-@media (min-width: 761px) {
+@media (min-width: 761px) and (hover: hover), (min-width: 761px) and (orientation: portrait), (min-width: 1001px) {
   :root[data-design="islands"] {
     & .app {
       padding: 10px;

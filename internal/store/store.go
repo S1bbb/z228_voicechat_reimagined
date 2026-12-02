@@ -234,10 +234,11 @@ func (s *Store) Invites(ctx context.Context) ([]Invite, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) InviteCount(ctx context.Context) (int, error) {
-	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM invites`).Scan(&n)
-	return n, err
+func (s *Store) InviteRequired(ctx context.Context) (bool, error) {
+	var required bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM settings WHERE key='invite_required')
+		OR EXISTS(SELECT 1 FROM invites)`).Scan(&required)
+	return required, err
 }
 
 // CreateInvite: maxUses — сколько разных людей могут войти (0 — сколько угодно), expiresAt — срок (0 — бессрочно).
@@ -246,9 +247,19 @@ func (s *Store) CreateInvite(ctx context.Context, code, label, by string, maxUse
 	if expiresAt > 0 {
 		exp = expiresAt
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO invites(code,label,created_by,created_at,max_uses,expires_at) VALUES(?,?,?,?,?,?)`, code, label, by, nowMs(), maxUses, exp)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO invites(code,label,created_by,created_at,max_uses,expires_at) VALUES(?,?,?,?,?,?)`, code, label, by, nowMs(), maxUses, exp); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO settings(key,value) VALUES('invite_required','1')`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteInvite(ctx context.Context, code string) error {

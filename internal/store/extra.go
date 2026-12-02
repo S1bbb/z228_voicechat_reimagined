@@ -42,6 +42,20 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schemaExtra+schemaStats+schemaMsgExtra+schemaChannelFeatures+schemaAccounts); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key)
+		SELECT a.nick_key FROM accounts a JOIN members m USING(nick_key)
+		JOIN invite_clients i ON i.nick=a.nick WHERE m.last_seen>=i.first_at`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO device_access(client_id,nick_key)
+		SELECT i.client_id, m.nick_key FROM invite_clients i JOIN members m ON m.nick=i.nick
+		WHERE m.last_seen>=i.first_at AND i.client_id NOT LIKE 'account:%' AND i.client_id NOT LIKE 'device:%'`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO settings(key,value)
+		SELECT 'invite_required','1' WHERE EXISTS(SELECT 1 FROM invites)`); err != nil {
+		return err
+	}
 	for _, c := range append([]struct{ table, column, def string }{
 		{"invites", "max_uses", "INTEGER NOT NULL DEFAULT 0"}, // 0 — без ограничения, 1 — разовый
 		{"invites", "expires_at", "INTEGER"},                  // NULL — бессрочный
@@ -110,15 +124,19 @@ func (s *Store) GetInvite(ctx context.Context, code string) (Invite, error) {
 	return Invite{}, ErrNotFound
 }
 
-// UseInvite проверяет ключ и отмечает вход. Ключ с max_uses привязывается к браузерам (clientID):
-// свой человек переподключается сколько угодно, а новых пускает не больше max_uses.
-func (s *Store) UseInvite(ctx context.Context, code, clientID, nick string) (InviteResult, error) {
+// UseInvite считает аккаунты и гостевые устройства отдельно, включая старые записи входа.
+func (s *Store) UseInvite(ctx context.Context, code, clientID, nick string, verified bool) (InviteResult, error) {
 	if code == "" {
 		return InviteNotFound, nil
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return InviteNotFound, err
+	}
+	defer tx.Rollback()
 	var maxUses int
 	var exp sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT max_uses, expires_at FROM invites WHERE code=?`, code).Scan(&maxUses, &exp)
+	err = tx.QueryRowContext(ctx, `SELECT max_uses, expires_at FROM invites WHERE code=?`, code).Scan(&maxUses, &exp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InviteNotFound, nil
 	}
@@ -130,25 +148,33 @@ func (s *Store) UseInvite(ctx context.Context, code, clientID, nick string) (Inv
 		return InviteExpired, nil
 	}
 	var known int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM invite_clients WHERE code=? AND client_id=?`, code, clientID).Scan(&known); err != nil {
+	key := "device:" + clientID
+	if verified {
+		key = "account:" + strings.ToLower(nick)
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM invite_clients
+		WHERE code=? AND (client_id=? OR (nick=? AND (? OR client_id=?)))`,
+		code, key, nick, verified, clientID).Scan(&known); err != nil {
 		return InviteNotFound, err
 	}
 	if known == 0 {
 		if maxUses > 0 {
 			var people int
-			if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM invite_clients WHERE code=?`, code).Scan(&people); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM invite_clients WHERE code=?`, code).Scan(&people); err != nil {
 				return InviteNotFound, err
 			}
 			if people >= maxUses {
 				return InviteUsedUp, nil
 			}
 		}
-		if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO invite_clients(code,client_id,nick,first_at) VALUES(?,?,?,?)`, code, clientID, nick, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO invite_clients(code,client_id,nick,first_at) VALUES(?,?,?,?)`, code, key, nick, now); err != nil {
 			return InviteNotFound, err
 		}
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE invites SET uses=uses+1, last_used_at=? WHERE code=?`, now, code)
-	return InviteOK, err
+	if _, err := tx.ExecContext(ctx, `UPDATE invites SET uses=uses+1, last_used_at=? WHERE code=?`, now, code); err != nil {
+		return InviteNotFound, err
+	}
+	return InviteOK, tx.Commit()
 }
 
 // ---------- баны ----------

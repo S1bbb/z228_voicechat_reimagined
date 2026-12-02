@@ -2,6 +2,7 @@
   "name": "ZALUPA228",
   "short_name": "ZALUPA228",
   "description": "Голосовой чат: кто не с нами - сосите хуй",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

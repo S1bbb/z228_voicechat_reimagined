@@ -22,28 +22,57 @@ func TestOneTimeAndExpiringInvites(t *testing.T) {
 	if err := s.CreateInvite(ctx, "once", "", "admin", 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.UseInvite(ctx, "once", "client-a", "Вася"); r != InviteOK {
+	if r, _ := s.UseInvite(ctx, "once", "client-a", "Вася", true); r != InviteOK {
 		t.Fatalf("первый вход: %v", r)
 	}
-	// тот же браузер переподключается сколько угодно
-	if r, _ := s.UseInvite(ctx, "once", "client-a", "Вася"); r != InviteOK {
+	// тот же аккаунт не занимает ещё одно место
+	if r, _ := s.UseInvite(ctx, "once", "client-a", "Вася", true); r != InviteOK {
 		t.Fatalf("повторный вход того же человека: %v", r)
 	}
-	if r, _ := s.UseInvite(ctx, "once", "client-b", "Петя"); r != InviteUsedUp {
+	if r, _ := s.UseInvite(ctx, "once", "client-b", "Петя", true); r != InviteUsedUp {
 		t.Fatalf("второй человек по разовому ключу: %v", r)
 	}
 	if err := s.CreateInvite(ctx, "old", "", "admin", 0, time.Now().Add(-time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := s.UseInvite(ctx, "old", "client-a", "Вася"); r != InviteExpired {
+	if r, _ := s.UseInvite(ctx, "old", "client-a", "Вася", true); r != InviteExpired {
 		t.Fatalf("истёкший ключ: %v", r)
 	}
-	if r, _ := s.UseInvite(ctx, "nope", "client-a", "Вася"); r != InviteNotFound {
+	if r, _ := s.UseInvite(ctx, "nope", "client-a", "Вася", true); r != InviteNotFound {
 		t.Fatalf("несуществующий ключ: %v", r)
 	}
 	inv, err := s.GetInvite(ctx, "once")
 	if err != nil || inv.MaxUses != 1 || inv.People != 1 || inv.Uses != 2 {
 		t.Fatalf("ключ: %+v %v", inv, err)
+	}
+}
+
+func TestRevokingLastInviteKeepsAccountAccess(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	if _, err := s.Seen(ctx, "Вася"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAccountPassword(ctx, "Вася", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateInvite(ctx, "once", "", "admin", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.UseInvite(ctx, "once", "client-a", "Вася", true); err != nil || got != InviteOK {
+		t.Fatalf("admit account: %v, %v", got, err)
+	}
+	if err := s.GrantInviteAccess(ctx, "client-a", "Вася", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteInvite(ctx, "once"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.HasInviteAccess(ctx, "client-b", "вася", true); err != nil || !got {
+		t.Fatalf("admitted account lost its access: %v, %v", got, err)
+	}
+	if got, err := s.InviteRequired(ctx); err != nil || !got {
+		t.Fatalf("revoking the last invite opened the server: %v, %v", got, err)
 	}
 }
 

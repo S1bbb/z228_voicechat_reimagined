@@ -35,38 +35,38 @@ func verifyAccountPassword(password, stored string) bool {
 }
 
 // A legacy nickname can still sign in, but only a verified account activates its role.
-func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, token, message string) {
+func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, token string, verified bool, message string) {
 	nick, ok := normalizeNick(m.Nickname)
 	if !ok {
-		return "", "", "Ник должен содержать от 1 до 32 символов."
+		return "", "", false, "Ник должен содержать от 1 до 32 символов."
 	}
 	account, err := h.opts.Store.Account(ctx, nick)
 	if errors.Is(err, store.ErrNotFound) {
-		return nick, "", ""
+		return nick, "", false, ""
 	}
 	if err != nil {
-		return "", "", "Не удалось проверить аккаунт."
+		return "", "", false, "Не удалось проверить аккаунт."
 	}
 	if real, err := h.opts.Store.AccountSession(ctx, m.AccountToken); err == nil && strings.EqualFold(real, account.Nick) {
-		return account.Nick, m.AccountToken, ""
+		return account.Nick, m.AccountToken, true, ""
 	}
 	if !validAccountPassword(m.AccountPassword) {
-		return "", "", "Введите пароль аккаунта."
+		return "", "", false, "Введите пароль аккаунта."
 	}
 	if h.guard.blocked(s.ip) {
-		return "", "", "Слишком много попыток входа. Попробуйте через 15 минут."
+		return "", "", false, "Слишком много попыток входа. Попробуйте через 15 минут."
 	}
 	select {
 	case h.passwordSlots <- struct{}{}:
 		defer func() { <-h.passwordSlots }()
 	default:
-		return "", "", "Сервер занят проверкой паролей. Попробуйте ещё раз."
+		return "", "", false, "Сервер занят проверкой паролей. Попробуйте ещё раз."
 	}
 	if !verifyAccountPassword(m.AccountPassword, account.Password) {
 		h.guard.fail(s.ip)
-		return "", "", "Неверный пароль аккаунта."
+		return "", "", false, "Неверный пароль аккаунта."
 	}
-	return account.Nick, "", ""
+	return account.Nick, "", true, ""
 }
 
 func (h *Hub) resetAccountPassword(s *session, m *inMsg) {
@@ -91,12 +91,12 @@ func (h *Hub) resetAccountPassword(s *session, m *inMsg) {
 	}
 	s.send("account-password-saved", map[string]any{"name": nick})
 	h.mu.Lock()
-	target := h.byNick[strings.ToLower(nick)]
-	if target != nil {
+	targets := h.sessionsForNickLocked(nick)
+	for _, target := range targets {
 		target.accountVerified = false
 	}
 	h.mu.Unlock()
-	if target != nil {
+	for _, target := range targets {
 		target.send("kicked", map[string]any{"reason": "account", "message": "Пароль аккаунта изменён. Войдите снова."})
 		target.closeAfterFlush()
 	}

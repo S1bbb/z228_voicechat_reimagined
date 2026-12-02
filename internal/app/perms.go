@@ -116,6 +116,8 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 	st := h.opts.Store
 	switch m.Type {
 	case "ban":
+		h.accountMu.Lock()
+		defer h.accountMu.Unlock()
 		var target *session
 		nick := ""
 		h.mu.Lock()
@@ -123,13 +125,17 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 			target = h.sessions[m.SessionID]
 		} else if n, ok := normalizeNick(m.Name); ok {
 			nick = n
-			target = h.byNick[strings.ToLower(n)]
+			for _, current := range h.sessionsForNickLocked(n) {
+				target = current
+				break
+			}
 		}
 		var clientID, code string
-		targetAdmin := false
 		if target != nil {
-			nick, clientID, code, targetAdmin = target.nickname, target.clientID, target.inviteCode, target.admin
+			nick, clientID, code = target.nickname, target.clientID, target.inviteCode
 		}
+		targets := h.sessionsForNickLocked(nick)
+		targetAdmin := slices.ContainsFunc(targets, func(current *session) bool { return current.admin })
 		myAdmin := s.admin
 		h.mu.Unlock()
 		if nick == "" {
@@ -154,7 +160,7 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 			}
 		}
 		log.Printf("%s забанил %s", s.nickname, nick)
-		if target != nil {
+		for _, target := range targets {
 			target.send("kicked", map[string]any{"message": "Вас забанил администратор " + s.nickname + ".", "reason": "banned"})
 			go func(t *session) {
 				time.Sleep(200 * time.Millisecond)

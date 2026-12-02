@@ -52,7 +52,6 @@ type Hub struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session // по id сессии
-	byNick   map[string]*session // по нику в нижнем регистре
 	mutedBy  map[string]bool     // ники, заглушённые админом (до перезапуска сервера)
 	guard    *guard              // защита от перебора ключа и пароля админа
 	certSPKI string              // отпечаток ключа TLS-сертификата для десктоп-приложения ("" — не нужен)
@@ -67,7 +66,7 @@ func (h *Hub) SetCertSPKI(pin string) {
 }
 
 func NewHub(opts Options) *Hub {
-	h := &Hub{opts: opts, sessions: map[string]*session{}, byNick: map[string]*session{}, mutedBy: map[string]bool{}, guard: newGuard(), ai: newAIState()}
+	h := &Hub{opts: opts, sessions: map[string]*session{}, mutedBy: map[string]bool{}, guard: newGuard(), ai: newAIState()}
 	h.loadChannelCreatePolicy()
 	h.passwordSlots = make(chan struct{}, 4)
 	go h.voiceTouchLoop()
@@ -112,6 +111,7 @@ type session struct {
 
 	ip         string
 	inviteCode string // по какому ключу-приглашению вошёл ("" — общий ключ или сервер открыт)
+	lastHum    time.Time
 }
 
 type inMsg struct {
@@ -360,7 +360,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	}
 	h.accountMu.RLock()
 	defer h.accountMu.RUnlock()
-	nick, token, message := h.accountLogin(ctx, s, m)
+	nick, token, verified, message := h.accountLogin(ctx, s, m)
 	if message != "" {
 		s.send("hello-rejected", map[string]any{"reason": "account", "message": message})
 		return false
@@ -374,12 +374,17 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		}
 	}
 	// админ (валидный токен этого браузера) входит без ключа — чтобы не запереть себя снаружи
-	if !adminByToken && h.accessRequired(ctx) {
+	admitted, accessErr := h.opts.Store.HasInviteAccess(ctx, clientID, nick, verified)
+	if accessErr != nil {
+		s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось проверить доступ к серверу."})
+		return false
+	}
+	if !adminByToken && !admitted && h.accessRequired(ctx) {
 		if h.guard.blocked(s.ip) {
 			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Слишком много неверных попыток. Попробуйте через 15 минут."})
 			return false
 		}
-		code, msg := h.checkKey(ctx, m.Password, clientID, nick)
+		code, msg := h.checkKey(ctx, m.Password, clientID, nick, verified)
 		if msg != "" {
 			if strings.TrimSpace(m.Password) == "" {
 				msg = "Сервер закрыт: нужен ключ доступа. Попросите у админа ссылку-приглашение."
@@ -397,23 +402,33 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		}
 		inviteCode = code
 	}
-	if token == "" && m.AccountPassword != "" {
-		if _, err := h.opts.Store.Account(ctx, nick); err == nil {
-			token = randomHex(32)
-			if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
-				s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
-				return false
-			}
+	if verified && token == "" {
+		token = randomHex(32)
+		if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
+			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
+			return false
 		}
 	}
 
 	key := strings.ToLower(nick)
 	h.mu.Lock()
-	old := h.byNick[key]
-	if old != nil && token == "" && (old.accountVerified || old.clientID != clientID) {
-		h.mu.Unlock()
-		s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
-		return false
+	var replaced []*session
+	for _, current := range h.sessionsForNickLocked(nick) {
+		if token == "" && (current.accountVerified || current.clientID != clientID) {
+			h.mu.Unlock()
+			s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
+			return false
+		}
+		if current.clientID == clientID || (token != "" && current.accountToken == token) {
+			replaced = append(replaced, current)
+		}
+	}
+	if inviteCode != "" || (admitted && verified) {
+		if err := h.opts.Store.GrantInviteAccess(ctx, clientID, nick, verified); err != nil {
+			h.mu.Unlock()
+			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось сохранить доступ к серверу."})
+			return false
+		}
 	}
 	s.id = randomHex(12)
 	s.inviteCode = inviteCode
@@ -425,11 +440,9 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	s.serverMuted = h.mutedBy[key]
 	s.mediaToken = randomHex(24)
 	h.sessions[s.id] = s
-	h.byNick[key] = s
 	h.mu.Unlock()
 
-	if old != nil {
-		log.Printf("%s: повторный вход в аккаунт — старая сессия закрыта", nick)
+	for _, old := range replaced {
 		old.send("replaced", map[string]any{"message": "Вы подключились из другой вкладки."})
 		h.dropSession(old)
 	}
@@ -505,10 +518,18 @@ func (h *Hub) removeLocked(s *session) bool {
 		return false
 	}
 	delete(h.sessions, s.id)
-	if h.byNick[strings.ToLower(s.nickname)] == s {
-		delete(h.byNick, strings.ToLower(s.nickname))
-	}
 	return true
+}
+
+func (h *Hub) sessionsForNickLocked(nick string) []*session {
+	var matches []*session
+	key := strings.ToLower(nick)
+	for _, current := range h.sessions {
+		if strings.ToLower(current.nickname) == key {
+			matches = append(matches, current)
+		}
+	}
+	return matches
 }
 
 func (h *Hub) unregister(s *session) {
@@ -817,6 +838,25 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.mu.Unlock()
 		if peer != nil {
 			peer.Close() // onClosed обновит присутствие
+		}
+
+	case "voice-hum":
+		h.mu.Lock()
+		channelID := s.voiceChannel
+		if channelID == 0 || s.serverMuted || time.Since(s.lastHum) < 4*time.Second {
+			h.mu.Unlock()
+			return
+		}
+		s.lastHum = time.Now()
+		var listeners []*session
+		for _, current := range h.sessions {
+			if current.voiceChannel == channelID && !current.deafened {
+				listeners = append(listeners, current)
+			}
+		}
+		h.mu.Unlock()
+		for _, listener := range listeners {
+			listener.send("voice-hum", map[string]any{"nickname": s.nickname, "channelId": channelID})
 		}
 
 	case "voice-state":
@@ -1170,23 +1210,23 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 	case "server-mute":
 		h.mu.Lock()
 		target := h.sessions[m.SessionID]
-		var peer *sfu.Peer
 		if target != nil {
-			target.serverMuted = m.Value
-			peer = target.peer
 			if m.Value {
 				h.mutedBy[strings.ToLower(target.nickname)] = true
 			} else {
 				delete(h.mutedBy, strings.ToLower(target.nickname))
+			}
+			for _, current := range h.sessionsForNickLocked(target.nickname) {
+				current.serverMuted = m.Value
+				if current.peer != nil {
+					current.peer.SetServerMuted(m.Value)
+				}
 			}
 		}
 		h.mu.Unlock()
 		if target == nil {
 			s.sendError("Пользователь не в сети.")
 			return
-		}
-		if peer != nil {
-			peer.SetServerMuted(m.Value)
 		}
 		h.broadcastPresence()
 		return

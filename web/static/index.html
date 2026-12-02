@@ -6,7 +6,10 @@
     <meta name="color-scheme" content="dark light" />
     <title>ZALUPA228</title>
     <link rel="icon" type="image/png" href="/icon-192.png" />
-    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ZALUPA228" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#23262d" />
     <link rel="stylesheet" href="/style.css" />
@@ -28,7 +31,7 @@
         <p class="muted" id="loginSubtitle">Как тебя называть?</p>
         <label class="field">
           <span>Ник</span>
-          <input id="loginNick" autocomplete="username" maxlength="32" required autofocus />
+          <input id="loginNick" name="username" maxlength="32" autocomplete="username" required />
         </label>
         <label class="field" id="loginAccountField" hidden>
           <span>Пароль аккаунта</span>
@@ -41,6 +44,7 @@
         <p id="loginError" class="form-error" hidden></p>
         <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Войти</button>
         <p class="muted small" id="loginHint"></p>
+        <button class="login-app small login-mode" id="loginInstall" type="button" hidden>Добавить на экран «Домой»</button>
         <a href="#" class="login-app small" id="loginApp" hidden>Скачать приложение для Windows</a>
       </form>
     </div>
@@ -126,6 +130,7 @@
             <div class="stage-controls" id="stageControls">
               <button class="round-btn" id="stMic" title="Микрофон"></button>
               <button class="round-btn" id="stDeaf" title="Звук"></button>
+              <button class="round-btn" id="stHum" title="Мычание" aria-label="Мычание" data-icon="speaker"></button>
               <button class="round-btn" id="stCamera" title="Камера" data-icon="camera"></button>
               <button class="round-btn" id="stScreen" title="Демонстрация экрана" data-icon="screen"></button>
               <button class="round-btn danger" id="stLeave" title="Отключиться" data-icon="hangup"></button>

@@ -95,6 +95,9 @@ function onEvent(d) {
     case "deafen-toggle":
       api.toggleDeafen();
       return;
+    case "voice-leave":
+      api.leaveVoice();
+      return;
     case "update-available":
       showUpdateBar(`Доступно обновление ${d.version}`, true);
       return;

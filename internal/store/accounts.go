@@ -23,7 +23,34 @@ CREATE TABLE IF NOT EXISTS account_sessions (
 );
 CREATE INDEX IF NOT EXISTS account_sessions_nick ON account_sessions(nick_key);
 CREATE INDEX IF NOT EXISTS account_sessions_expiry ON account_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS account_access (
+	nick_key TEXT PRIMARY KEY REFERENCES accounts(nick_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS device_access (
+	client_id TEXT NOT NULL,
+	nick_key TEXT NOT NULL,
+	PRIMARY KEY(client_id, nick_key)
+);
 `
+
+func (s *Store) HasInviteAccess(ctx context.Context, clientID, nick string, verified bool) (bool, error) {
+	var allowed bool
+	key := strings.ToLower(nick)
+	err := s.db.QueryRowContext(ctx, `SELECT (? AND EXISTS(SELECT 1 FROM account_access WHERE nick_key=?))
+		OR EXISTS(SELECT 1 FROM device_access WHERE client_id=? AND nick_key=?)`,
+		verified, key, clientID, key).Scan(&allowed)
+	return allowed, err
+}
+
+func (s *Store) GrantInviteAccess(ctx context.Context, clientID, nick string, verified bool) error {
+	key := strings.ToLower(nick)
+	if verified {
+		_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key) VALUES(?)`, key)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO device_access(client_id,nick_key) VALUES(?,?)`, clientID, key)
+	return err
+}
 
 type Account struct {
 	Nick     string
