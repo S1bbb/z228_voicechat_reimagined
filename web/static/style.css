@@ -3347,7 +3347,7 @@ body.dragging-user .channel {
   .main > .search-panel {
     grid-column: 1 / 2;
     grid-row: 2 / 3;
-    top: 0;
+    top: 8px;
   }
   @media (max-width: 1100px) {
     .sidebar {
@@ -3356,8 +3356,8 @@ body.dragging-user .channel {
     .main {
       --members-panel-width: min(var(--members-w, 240px), 26vw);
     }
-    .header-search input {
-      width: clamp(90px, 14vw, 160px);
+    .header-search {
+      width: clamp(96px, 16vw, 176px);
     }
   }
 
@@ -3799,47 +3799,50 @@ body.dragging-user .channel {
   vertical-align: -2px;
 }
 .header-search {
-  position: relative;
   display: flex;
   align-items: center;
-  margin: 0 4px;
+  width: 176px;
+  min-width: 84px;
+  margin: 0;
 }
-.header-search input {
-  width: 160px;
-  height: 26px;
-  padding: 0 8px 0 28px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: transparent;
+.search-field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--bg-modifier-hover);
+}
+.search-field:focus-within {
+  border-color: color-mix(in srgb, var(--interactive-normal) 55%, transparent);
+  background: var(--bg-modifier-active);
+}
+.search-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0 3px;
+  border: 0;
+  outline: none;
+  background: none;
   color: var(--text-normal);
   font: inherit;
   font-size: 13px;
-  transition: width 0.2s ease;
 }
-.header-search input:focus {
-  width: 240px;
-  border-color: var(--interactive-normal);
-  outline: none;
-}
-.header-search input::-webkit-search-cancel-button {
+.search-field input::-webkit-search-cancel-button,
+.search-field input:placeholder-shown + .search-clear {
   display: none;
 }
-.header-search span {
-  position: absolute;
-  left: 7px;
-  display: inline-flex;
-  color: var(--text-muted);
-  pointer-events: none;
+.search-field .icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
 }
-.header-search .ico {
-  width: 16px;
-  height: 16px;
-}
-@media (max-width: 700px) {
-  .header-search input,
-  .header-search input:focus {
-    width: 110px;
-  }
+.search-field .ico {
+  width: 15px;
+  height: 15px;
 }
 .main {
   position: relative;
@@ -3848,13 +3851,14 @@ body.dragging-user .channel {
   position: absolute;
   top: 48px;
   right: 8px;
-  bottom: 8px;
-  width: min(440px, calc(100% - 16px));
+  width: min(400px, calc(100% - 16px));
+  max-height: min(480px, calc(100% - 16px));
   z-index: 30;
   display: flex;
   flex-direction: column;
   background: var(--bg-floating);
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -3862,7 +3866,7 @@ body.dragging-user .channel {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 12px 8px;
+  padding: 6px 8px 4px 12px;
 }
 .search-title {
   flex: 1;
@@ -3877,11 +3881,19 @@ body.dragging-user .channel {
   display: flex;
   gap: 4px;
   padding: 0 12px 8px;
+  border-bottom: 1px solid var(--border);
 }
 .search-results {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 0 8px 8px;
+}
+.search-status {
+  margin: 0;
+  padding: 10px 4px 6px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 .search-ch {
   font-size: 12px;
@@ -4547,21 +4559,19 @@ mark {
     position: absolute;
     inset: 0;
     display: flex;
+    width: auto;
     gap: 4px;
     margin: 0;
     padding-inline: 8px 4px;
     background: var(--bg-primary);
   }
-  .header-search.mobile-search-open span { display: none; }
-  .header-search.mobile-search-open input,
-  .header-search.mobile-search-open input:focus {
-    width: 100%;
-    min-width: 0;
-    height: 40px;
-    padding-inline: 12px;
-    font-size: 16px;
+  .search-field { height: 40px; }
+  .search-field input { font-size: 16px; }
+  .search-field .icon-btn { width: 38px; height: 38px; }
+  .search-panel {
+    top: calc(var(--mobile-bar-h) + 4px);
+    max-height: min(480px, calc(100% - var(--mobile-bar-h) - 12px));
   }
-  .search-panel { top: var(--mobile-bar-h); }
   .drawer-backdrop {
     position: fixed;
     inset: 0;

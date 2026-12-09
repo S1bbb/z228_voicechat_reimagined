@@ -1650,9 +1650,9 @@ function openSearch(raw) {
   const { text, author } = parseSearch(raw);
   if (!text && !author) return;
   let scope = S.searchScope || "all";
-  const panel = $("#searchPanel") || h("div.search-panel#searchPanel");
+  const panel = $("#searchPanel") || h("section.search-panel#searchPanel", { "aria-label": "Результаты поиска" });
   if (!panel.isConnected) $("#main").append(panel);
-  const results = h("div.search-results", null, h("p.muted", { style: { padding: "12px" } }, "Ищу…"));
+  const results = h("div.search-results", null, h("p.search-status", { role: "status" }, "Поиск…"));
   const nonce = randomId(8);
   const run = () => send("search", { text, name: author, channelId: scope === "here" ? S.textId : 0, nonce });
   const scopeBtn = (id, label) =>
@@ -1681,10 +1681,11 @@ function openSearch(raw) {
     if (m.nonce !== nonce || !results.isConnected) return;
     results.innerHTML = "";
     if (!m.messages.length) {
-      results.append(h("div.pins-empty", null, h("div", { style: { fontSize: "34px" } }, "🔍"), h("p", null, "Ничего не нашлось."), h("p.muted.small", null, "Подсказка: «от:ник» — сообщения конкретного человека.")));
+      results.append(h("p.search-status", { role: "status" }, "Ничего не найдено"),
+        h("p.search-status", null, "Для поиска по автору добавь ", h("code", null, "от:ник")));
       return;
     }
-    results.append(h("div.muted.small", { style: { padding: "0 4px 6px" } }, m.messages.length >= 50 ? "Показаны 50 самых свежих" : `Найдено: ${m.messages.length}`));
+    results.append(h("p.search-status", { role: "status" }, m.messages.length >= 50 ? "Последние 50 результатов" : `Найдено: ${m.messages.length}`));
     for (const msg of m.messages) {
       const row = compactMsgEl(msg, { onJump: () => jumpToMessage(msg.channelId, msg.id), extra: h("span.search-ch", null, channelLabel(msg.channelId)) });
       highlight(row.querySelector(".cmsg-body"), text);
@@ -5192,12 +5193,23 @@ function bindUi() {
   $("#sendBtn").onclick = submitComposer;
   $("#mobileSearchBtn").onclick = () => setMobileSearch(true);
   $("#mobileSearchClose").onclick = () => setMobileSearch(false);
-  $("#searchInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      openSearch(e.currentTarget.value);
-      if (mobileLayout.matches) setMobileSearch(false);
+  $("#headerSearch").onsubmit = (e) => {
+    e.preventDefault();
+    const input = $("#searchInput");
+    if (!input.value.trim()) {
+      input.focus();
+      return;
     }
+    openSearch(input.value);
+    if (mobileLayout.matches) setMobileSearch(false);
+  };
+  $("#searchClear").onclick = () => {
+    const input = $("#searchInput");
+    input.value = "";
+    closeSearch();
+    input.focus();
+  };
+  $("#searchInput").addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       e.currentTarget.value = "";
       closeSearch();
