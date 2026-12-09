@@ -10,7 +10,7 @@ import { maybeShowWhatsNew } from "./whatsnew.js";
 
 const DEFAULT_SETTINGS = {
   theme: "dark",
-  design: "classic", // classic | graphite2 | islands
+  design: "islands",
   palette: "default", // default | frogs | sheep | beer | arcade — только цвета, поверх дизайна
   inputDevice: "",
   outputDevice: "",
@@ -33,8 +33,9 @@ const DEFAULT_SETTINGS = {
   notifications: false,
 };
 
+const savedSettings = lsGet("z228.settings", {}) || {};
 const S = {
-  settings: { ...DEFAULT_SETTINGS, ...lsGet("z228.settings", {}) },
+  settings: { ...DEFAULT_SETTINGS, ...savedSettings, design: document.documentElement.dataset.design || DEFAULT_SETTINGS.design },
   accountToken: lsGet("z228.accountToken", ""),
   clientId: lsGet("z228.clientId", "") || randomId(16),
   nick: lsGet("z228.nick", ""),
@@ -80,6 +81,7 @@ const S = {
 };
 setAvatarSource((nick) => S.avatars[nick.toLowerCase()] || "");
 lsSet("z228.clientId", S.clientId);
+if (savedSettings.design !== S.settings.design) lsSet("z228.settings", S.settings);
 
 const voice = new Voice((type, payload) => send(type, payload), {
   onState: (st) => {
@@ -3867,9 +3869,8 @@ const PALETTES = [
 ];
 
 const DESIGNS = [
-  ["classic", "Классический", "Как было раньше."],
-  ["graphite2", "Графит 2.0", "Та же раскладка, но чище: мягче контраст, аккуратнее выделение и реакции."],
-  ["islands", "Острова", "Панели отдельными скруглёнными карточками, мягкие формы."],
+  ["islands", "Острова"],
+  ["classic", "Классический"],
 ];
 
 function settingsNotify(c) {
@@ -4970,7 +4971,7 @@ function logout() {
 function applyTheme() {
   document.documentElement.dataset.theme = S.settings.theme === "light" ? "light" : "dark";
   const d = S.settings.design;
-  document.documentElement.dataset.design = DESIGNS.some(([id]) => id === d) ? d : "classic";
+  document.documentElement.dataset.design = DESIGNS.some(([id]) => id === d) ? d : DEFAULT_SETTINGS.design;
   const p = S.settings.palette;
   document.documentElement.dataset.palette = PALETTES.some(([id]) => id === p) ? p : "default";
   $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg-tertiary").trim();
@@ -4981,6 +4982,7 @@ function applyTheme() {
 const isIPhone = !isDesktop && /iPhone|iPod/.test(navigator.userAgent);
 const isHomeScreen = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches;
 const mobileLayout = matchMedia("(max-width: 760px), (max-width: 1000px) and (hover: none) and (orientation: landscape)");
+const wideMembersLayout = matchMedia("(min-width: 1101px)");
 
 function showIPhoneInstall() {
   modal({
@@ -5082,8 +5084,17 @@ function setMobileDrawer(drawer) {
   $("#app").classList.toggle("show-sidebar", drawer === "sidebar");
   $("#app").classList.toggle("show-members", drawer === "members");
   $("#mobileMenuBtn").setAttribute("aria-expanded", String(drawer === "sidebar"));
-  $("#membersToggle").setAttribute("aria-expanded", String(drawer === "members"));
+  syncMembersPanel();
   $("#drawerBackdrop").hidden = !drawer;
+}
+
+function syncMembersPanel() {
+  const app = $("#app");
+  const wide = wideMembersLayout.matches;
+  const hidden = wide && app.classList.contains("hide-members");
+  $("#members").hidden = hidden;
+  $("#membersResizer").hidden = hidden;
+  $("#membersToggle").setAttribute("aria-expanded", String(wide ? !hidden : app.classList.contains("show-members")));
 }
 
 function setMobileSearch(open) {
@@ -5150,6 +5161,8 @@ function bindUi() {
   new ResizeObserver(() => layoutStage()).observe($("#stageGrid"));
   bindResizer($("#sidebarResizer"), "sidebar", $("#sidebar"), false);
   bindResizer($("#membersResizer"), "members", $("#members"), true);
+  syncMembersPanel();
+  wideMembersLayout.addEventListener("change", () => setMobileDrawer(""));
 
   for (const el of $$("[data-icon]")) el.innerHTML = icon(el.dataset.icon, el.classList.contains("round-btn") ? 24 : 20);
 
@@ -5195,10 +5208,9 @@ function bindUi() {
   $("#membersToggle").onclick = () => {
     const app = $("#app");
     if (mobileLayout.matches) setMobileDrawer(app.classList.contains("show-members") ? "" : "members");
-    else if (matchMedia("(max-width: 1100px)").matches) app.classList.toggle("show-members");
     else {
-      $("#members").hidden = !$("#members").hidden;
-      $("#membersResizer").hidden = $("#members").hidden;
+      app.classList.toggle(wideMembersLayout.matches ? "hide-members" : "show-members");
+      syncMembersPanel();
     }
   };
   $("#mobileMenuBtn").onclick = () => setMobileDrawer($("#app").classList.contains("show-sidebar") ? "" : "sidebar");

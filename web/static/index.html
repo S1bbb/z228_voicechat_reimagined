@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru" data-theme="dark" data-design="islands">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -12,14 +12,17 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="manifest" href="/manifest.json" />
     <meta name="theme-color" content="#23262d" />
-    <link rel="stylesheet" href="/style.css" />
     <script>
       try {
-        const s = JSON.parse(localStorage.getItem("z228.settings") || "{}");
+        const s = JSON.parse(localStorage.getItem("z228.settings")) || {};
         if (s.theme === "light") document.documentElement.dataset.theme = "light";
-        if (s.design === "graphite2" || s.design === "islands") document.documentElement.dataset.design = s.design;
+        // Раньше классический дизайн по умолчанию мог не быть записан в настройки.
+        if (s.design === "classic" || (!s.design && JSON.parse(localStorage.getItem("z228.nick")))) {
+          document.documentElement.dataset.design = "classic";
+        }
       } catch {}
     </script>
+    <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
     <!-- Вход -->

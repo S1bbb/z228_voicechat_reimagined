@@ -3101,20 +3101,19 @@ body.dragging-user .channel {
   }
 }
 
-/* ---------- дизайны: «Графит 2.0» и «Острова» (выбираются в настройках, по умолчанию классический) ---------- */
+/* ---------- «Острова» ---------- */
 
-:root[data-design="graphite2"]:not([data-theme="light"]),
 :root[data-design="islands"]:not([data-theme="light"]) {
-  --bg-tertiary: #111317;
-  --bg-secondary: #16181d;
-  --bg-secondary-alt: #121418;
-  --bg-primary: #1c1f25;
-  --bg-floating: #121418;
+  --bg-tertiary: #0f1114;
+  --bg-secondary: #1b1e24;
+  --bg-secondary-alt: #23272e;
+  --bg-primary: #1b1e24;
+  --bg-floating: #16191e;
   --bg-modifier-hover: rgba(255, 255, 255, 0.04);
   --bg-modifier-active: rgba(255, 255, 255, 0.08);
   --bg-modifier-selected: rgba(47, 212, 238, 0.12);
   --bg-input: #262a31;
-  --border: #23262d;
+  --border: #23272e;
   --text-normal: #e7e9ee;
   --text-muted: #8a909b;
   --channel-default: #8a909b;
@@ -3125,17 +3124,6 @@ body.dragging-user .channel {
   --code-bg: #262a31;
   --scroll-thumb: #2e333b;
 }
-:root[data-design="islands"]:not([data-theme="light"]) {
-  --bg-tertiary: #0f1114;
-  --bg-secondary: #1b1e24;
-  --bg-secondary-alt: #23272e;
-  --bg-primary: #1b1e24;
-  --bg-floating: #16191e;
-  --border: #23272e;
-}
-
-/* общее для обоих новых дизайнов */
-:root[data-design="graphite2"],
 :root[data-design="islands"] {
   & .server-header,
   & .main-header {
@@ -3198,10 +3186,6 @@ body.dragging-user .channel {
   & .voice-panel-actions .icon-btn {
     flex: 1;
   }
-}
-
-/* «Острова»: панели-карточки, мягкие формы */
-:root[data-design="islands"] {
   & .category {
     text-transform: none;
     letter-spacing: 0;
@@ -3265,7 +3249,39 @@ body.dragging-user .channel {
   & .member .avatar {
     border-radius: 30%;
   }
+  & .members {
+    padding: 8px 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+  }
+  & .members .category {
+    padding-top: 16px;
+  }
+  & .members-mobile-header + .category {
+    padding-top: 6px;
+  }
+  & .member.offline {
+    opacity: 1;
+  }
+  & .member.offline .name {
+    color: var(--text-muted);
+  }
+  & .member.offline .avatar {
+    opacity: 0.6;
+  }
 }
+
+@keyframes island-arrive {
+  from { opacity: 0.65; translate: 0 -8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-design="islands"] .members {
+    animation: island-arrive 180ms ease-out;
+  }
+}
+
 @media (min-width: 761px) and (hover: hover), (min-width: 761px) and (orientation: portrait), (min-width: 1001px) {
   :root[data-design="islands"] {
     & .app {
@@ -3281,7 +3297,7 @@ body.dragging-user .channel {
       margin-left: 5px;
       background: transparent;
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 10px auto;
+      grid-template-columns: minmax(0, 1fr) auto auto;
       grid-template-rows: auto minmax(0, 1fr);
     }
     & .main-body {
@@ -3294,6 +3310,11 @@ body.dragging-user .channel {
       border: 1px solid var(--border);
       border-bottom: 0;
       border-radius: 16px 16px 0 0;
+    }
+    & .main-header h2 {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     & .chat,
     & .stage {
@@ -3311,21 +3332,39 @@ body.dragging-user .channel {
     & #membersResizer {
       grid-column: 2;
       grid-row: 1 / -1;
-      justify-self: center;
+      width: 10px;
+    }
+    & #membersResizer::before {
+      left: 1px;
+    }
+    & #membersResizer::after {
+      left: 4px;
     }
     & .members {
       grid-column: 3;
       grid-row: 1 / -1;
-      border: 1px solid var(--border);
-      border-radius: 16px;
     }
-  }
-}
-@media (min-width: 761px) and (max-width: 1100px) {
-  :root[data-design="islands"] .app.show-members .members {
-    top: 76px;
-    right: 10px;
-    bottom: 10px;
+    @media (max-width: 1100px) {
+      & .app.show-members .sidebar {
+        max-width: 32vw;
+      }
+      & .app.show-members .members {
+        position: relative;
+        inset: auto;
+        z-index: auto;
+        box-shadow: none;
+        width: min(var(--members-w, 240px), 26vw);
+        margin-inline-start: 10px;
+      }
+      & .app.show-members .header-search input {
+        width: clamp(90px, 14vw, 160px);
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      & :is(.sidebar, .main-header, .chat, .stage) {
+        animation: island-arrive 180ms ease-out;
+      }
+    }
   }
 }
 
@@ -4441,13 +4480,20 @@ mark {
   .sidebar .channel { min-height: 44px; }
   .drawer-close { flex: none; width: 44px; height: 44px; justify-content: center; }
   .members-mobile-header { align-items: center; justify-content: space-between; width: 100%; padding-inline: 8px 0; }
-  .app.show-members .members,
-  :root[data-design="islands"] .app.show-members .members {
+  .app.show-members .members {
     top: calc(var(--mobile-bar-h) + env(safe-area-inset-top));
     bottom: env(safe-area-inset-bottom);
     right: env(safe-area-inset-right);
     width: min(292px, 85vw);
     z-index: 34;
+  }
+  :root[data-design="islands"] .app.show-members .members {
+    top: calc(8px + env(safe-area-inset-top));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    right: calc(8px + env(safe-area-inset-right));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :root[data-design="islands"] .sidebar { transition: none; }
   }
   .messages-inner { padding-bottom: 12px; }
   .chat-welcome h1 { font-size: clamp(20px, 6vw, 26px); overflow-wrap: anywhere; }
@@ -4480,7 +4526,7 @@ mark {
 }
 
 #members button.member { width: 100%; text-align: left; font: inherit; color: inherit; background-color: transparent; border: 0; cursor: pointer; }
-#members button.member:hover, #members button.member:focus-visible { background-color: var(--hover); }
+#members button.member:hover, #members button.member:focus-visible { background-color: var(--bg-modifier-hover); }
 #channels .channel-section { margin: 4px 0 12px; }
 .channel-section-heading { display: flex; align-items: center; gap: 4px; background: var(--bg-modifier-hover); border-radius: 6px; padding: 2px 4px; }
 .channel-section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px; color: var(--header-primary); font: inherit; font-weight: 600; text-align: left; }
