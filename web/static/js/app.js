@@ -946,33 +946,26 @@ function updateVideoSubscriptions() {
 
 const DRAG_TYPE = "text/z228-user";
 
-// свёрнутые разделы списка каналов (dm / text / voice) — как в Discord: видно только открытое и непрочитанное
 const collapsed = lsGet("z228.collapsed", {});
 
-function categoryHead(key, label, extra = null) {
-  const shut = !!collapsed[key];
-  return h(
-    "div.category.collapsible" + (shut ? ".shut" : ""),
-    {
-      role: "button",
-      tabindex: "0",
-      title: shut ? "Развернуть" : "Свернуть",
-      onclick: () => {
-        collapsed[key] = !collapsed[key];
-        lsSet("z228.collapsed", collapsed);
-        renderChannels();
-      },
-      onkeydown: (e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault();
-          e.currentTarget.click();
-        }
-      },
+function channelSection(key, label, action) {
+  const section = h("section.channel-section");
+  const list = h("div.channel-section-list", { id: "channel-list-" + key });
+  const toggle = h("button.channel-section-toggle", {
+    type: "button", "aria-controls": list.id,
+    onclick: () => {
+      collapsed[key] = !collapsed[key];
+      lsSet("z228.collapsed", collapsed);
+      sync();
     },
-    h("span.cat-chevron", { html: icon("chevron", 12) }),
-    h("span", null, label),
-    extra
-  );
+  }, h("span.cat-chevron", { html: icon("chevron", 14) }), label);
+  const sync = () => {
+    list.hidden = !!collapsed[key];
+    toggle.setAttribute("aria-expanded", String(!list.hidden));
+  };
+  sync();
+  section.append(h("div.channel-section-heading", null, toggle, action), list);
+  return { section, list };
 }
 
 function renderChannels() {
@@ -1010,19 +1003,11 @@ function renderChannels() {
     }
     root.append(h("div.channel-folder", null, h("div.folder-heading", null, label, manage), children));
   }
-  root.append(categoryHead("text", "Текстовые каналы", addBtn("text")));
-  for (const ch of textChannels()) {
-    if (ch.folderId) continue;
-    const u = S.unread.get(ch.id);
-    const selected = S.view === "text" && S.textId === ch.id;
-    if (collapsed.text && !selected && !u?.count) continue;
-    renderTextChannel(root, ch);
-  }
-  root.append(categoryHead("voice", "Голосовые каналы", addBtn("voice")));
-  for (const ch of voiceChannels()) {
-    if (ch.folderId || (collapsed.voice && myVoiceChannel() !== ch.id && !(S.view === "voice" && S.stageVoiceId === ch.id))) continue;
-    renderVoiceChannel(root, ch);
-  }
+  const texts = channelSection("text", "Текстовые каналы", addBtn("text"));
+  const voices = channelSection("voice", "Голосовые каналы", addBtn("voice"));
+  for (const ch of textChannels()) if (!ch.folderId) renderTextChannel(texts.list, ch);
+  for (const ch of voiceChannels()) if (!ch.folderId) renderVoiceChannel(voices.list, ch);
+  root.append(texts.section, voices.section);
   if (focusedFolder?.startsWith("folder-")) document.getElementById(focusedFolder)?.focus({ preventScroll: true });
 }
 
@@ -3879,12 +3864,12 @@ function settingsNotify(c) {
   c.append(h("h2", null, "Уведомления"));
   c.append(
     toggleRow("Звуки", "Вход/выход в голосовом канале, микрофон, упоминания.", S.settings.sounds, (v) => ((S.settings.sounds = v), saveSettings())),
-    toggleRow("Звук личных сообщений", "Сигнал, когда вам пишут в личку, а переписка не открыта. Работает, даже если остальные звуки выключены.", S.settings.dmSound, (v) => {
+    toggleRow("Звук личных сообщений", "Для закрытых переписок. Работает и при выключенных общих звуках.", S.settings.dmSound, (v) => {
       S.settings.dmSound = v;
       saveSettings();
       if (v) sfx("dm");
     }),
-    toggleRow("Пинг, когда кто-то заходит в голос", "Короткий звук, если человек зашёл в любой голосовой канал, а не только в ваш. Без всплывающих окон.", S.settings.voicePing, (v) => ((S.settings.voicePing = v), saveSettings())),
+    toggleRow("Звук входа в голосовой канал", "Для всех голосовых каналов.", S.settings.voicePing, (v) => ((S.settings.voicePing = v), saveSettings())),
     toggleRow("Уведомления на рабочем столе", "Когда вас упоминают, а вкладка свёрнута.", S.settings.notifications, async (v) => {
       if (v && "Notification" in window && Notification.permission !== "granted") {
         const p = await Notification.requestPermission();
@@ -4436,7 +4421,7 @@ function labelVisibilityDialog(role) {
 
 function settingsRoles(c) {
   c.append(h("p.muted.small", null, "Для доступа по роли участнику нужен пароль аккаунта. Его можно задать в разделе «Аккаунты»."));
-  c.append(toggleRow("Создание каналов по правам", "Включите, чтобы создавать текстовые и голосовые каналы могли только администраторы и участники с правом «Создавать каналы» или «Управлять каналами».", S.channelCreateRestricted,
+  c.append(toggleRow("Создание каналов по правам", "Постоянные каналы смогут создавать администраторы и участники с правами на каналы.", S.channelCreateRestricted,
     (value) => send("channel-create-policy", { value })));
   const list = h("div.admin-list");
   for (const r of S.roles || []) {
@@ -4588,8 +4573,8 @@ function settingsAccess(c) {
       "div.info-box",
       { style: { borderLeftColor: info.required ? "var(--success)" : "var(--warning)", marginBottom: "12px" } },
       info.required
-        ? "Новые участники входят по ключу. Приглашённые участники сохраняют доступ после отзыва ссылки."
-        : "🔓 Сервер открыт: зайти может любой, кто знает адрес. Создайте ключ — и вход станет только по приглашению.",
+        ? "Вход по приглашению."
+        : "Сервер открыт для входа.",
       info.master ? h("div.small", { style: { marginTop: "6px" } }, "Также действует общий ключ из настроек сервера (SERVER_PASSWORD).") : null
     )
   );
@@ -4621,7 +4606,7 @@ function settingsAccess(c) {
     );
   }
   if (info.invites.length) c.append(list);
-  const label = h("input.input", { placeholder: "Для кого ключ (необязательно): например, «брат»", maxlength: 40 });
+  const label = h("input.input", { placeholder: "Название ключа (необязательно)", maxlength: 40 });
   S.inviteKind = S.inviteKind || "1";
   S.inviteTTL = S.inviteTTL || "0";
   const kindSel = select([["1", "Разовая (на одного)"], ["0", "Многоразовая"]], S.inviteKind, (v) => (S.inviteKind = v));
@@ -5222,7 +5207,6 @@ function bindUi() {
     m.innerHTML = "";
     if (canManage()) {
       m.append(
-        ...(canCreateChannels() && (can("channels") || can("create_channels")) ? [menuItem("Создать канал", () => createChannelDialog("text"), { iconName: "plus" })] : []),
         menuItem("Администрирование", () => openSettings(firstAdminTab()), { iconName: "crown" }),
         h("div.menu-sep")
       );
