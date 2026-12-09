@@ -104,13 +104,13 @@
           <h2 id="headerTitle"></h2>
           <span class="main-header-topic" id="headerTopic"></span>
           <div class="spacer"></div>
-          <button class="icon-btn" id="pinsBtn" title="Закреплённые сообщения" data-icon="pin"></button>
           <button class="icon-btn only-mobile" id="mobileSearchBtn" type="button" data-icon="search" aria-label="Поиск" aria-controls="headerSearch" aria-expanded="false"></button>
           <div class="header-search" id="headerSearch">
             <input id="searchInput" type="search" aria-label="Поиск сообщений" placeholder="Поиск" autocomplete="off" maxlength="100" />
             <span data-icon="search"></span>
             <button class="icon-btn only-mobile" id="mobileSearchClose" type="button" data-icon="close" aria-label="Закрыть поиск"></button>
           </div>
+          <button class="icon-btn" id="pinsBtn" type="button" title="Закреплённые сообщения" aria-label="Закреплённые сообщения" data-icon="pin"></button>
           <button class="icon-btn" id="membersToggle" title="Участники" data-icon="users" aria-controls="members"></button>
         </header>
 
@@ -123,10 +123,10 @@
               <div class="composer-reply" id="replyBar" hidden></div>
               <div class="composer-files" id="pendingFiles" hidden></div>
               <div class="composer" id="composer">
-                <button class="icon-btn composer-attach" id="attachBtn" title="Прикрепить файл" data-icon="plusCircle"></button>
+                <button class="icon-btn" id="attachBtn" type="button" title="Добавить" aria-label="Добавить" aria-haspopup="true" data-icon="plusCircle"></button>
                 <textarea id="composerInput" rows="1" placeholder="Написать…" maxlength="4000"></textarea>
                 <button class="icon-btn" id="emojiBtn" title="Эмодзи" data-icon="smile"></button>
-                <button class="icon-btn only-mobile composer-send" id="mobileSendBtn" type="button" aria-label="Отправить сообщение" data-icon="send"></button>
+                <button class="icon-btn composer-send" id="sendBtn" type="button" title="Отправить сообщение" aria-label="Отправить сообщение" data-icon="send"></button>
               </div>
               <div class="typing" id="typing"></div>
               <input type="file" id="fileInput" multiple hidden />

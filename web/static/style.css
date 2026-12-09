@@ -586,6 +586,11 @@ a:hover {
   font-weight: 600;
   line-height: 16px;
 }
+.folder-label .channel-role-tag {
+  border-color: var(--border);
+  background: var(--bg-modifier-hover);
+  color: var(--header-primary);
+}
 .channel .badge {
   min-width: 16px;
   height: 16px;
@@ -1272,6 +1277,7 @@ a:hover {
 }
 .composer textarea {
   flex: 1;
+  min-width: 0;
   border: 0;
   outline: none;
   background: none;
@@ -1283,6 +1289,19 @@ a:hover {
 }
 .composer textarea:disabled {
   cursor: not-allowed;
+}
+.composer textarea::placeholder,
+.header-search input::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+.composer > .composer-send {
+  border-radius: 8px;
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.composer > .composer-send:hover {
+  background: var(--brand-hover);
 }
 .composer-reply {
   display: flex;
@@ -1462,6 +1481,7 @@ a:hover {
 }
 .members .category {
   padding-top: 24px;
+  color: var(--header-primary);
 }
 .member {
   display: flex;
@@ -3786,10 +3806,10 @@ body.dragging-user .channel {
 .header-search input {
   width: 160px;
   height: 26px;
-  padding: 0 26px 0 8px;
-  border-radius: 4px;
-  border: 0;
-  background: var(--bg-tertiary);
+  padding: 0 8px 0 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: transparent;
   color: var(--text-normal);
   font: inherit;
   font-size: 13px;
@@ -3797,6 +3817,7 @@ body.dragging-user .channel {
 }
 .header-search input:focus {
   width: 240px;
+  border-color: var(--interactive-normal);
   outline: none;
 }
 .header-search input::-webkit-search-cancel-button {
@@ -3804,7 +3825,7 @@ body.dragging-user .channel {
 }
 .header-search span {
   position: absolute;
-  right: 6px;
+  left: 7px;
   display: inline-flex;
   color: var(--text-muted);
   pointer-events: none;
@@ -4171,14 +4192,14 @@ mark {
 }
 
 /* узор на фоне переписки */
-:root[data-palette]:not([data-palette="default"]) .messages {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .messages {
   background-image: var(--mascot-tile);
   background-size: 180px 180px;
   background-attachment: local;
 }
 
 /* в приветствии канала вместо решётки — зверь */
-:root[data-palette]:not([data-palette="default"]) .chat-welcome .welcome-icon {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .chat-welcome .welcome-icon {
   width: 104px;
   height: 96px;
   border-radius: 0;
@@ -4189,7 +4210,7 @@ mark {
 }
 
 /* зверь выглядывает из-за поля ввода */
-:root[data-palette]:not([data-palette="default"]) .composer-wrap {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .composer-wrap {
   position: relative;
   &::before {
     content: "";
@@ -4211,10 +4232,70 @@ mark {
 }
 
 /* на экране входа — тоже */
-:root[data-palette]:not([data-palette="default"]) .login-logo {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .login-logo {
   content: var(--mascot);
   width: 104px;
   height: 96px;
+}
+
+/* «Сумерки» */
+:root[data-palette="twilight"][data-design]:not([data-theme="light"]) {
+  --bg-tertiary: #111219;
+  --bg-secondary: #1a1b24;
+  --bg-secondary-alt: #20212b;
+  --bg-primary: #15161e;
+  --bg-floating: #21222d;
+  --bg-input: #22232e;
+  --bg-modifier-hover: rgb(255 255 255 / 5%);
+  --bg-modifier-active: rgb(255 255 255 / 9%);
+  --bg-modifier-selected: #3b2e5b;
+  --bg-message-hover: rgb(255 255 255 / 3%);
+  --bg-mention: rgb(121 83 201 / 14%);
+  --border-mention: #a68ae5;
+  --border: #343542;
+  --text-normal: #e6e5ec;
+  --header-primary: #f3f2f7;
+  --text-muted: #a7a7b6;
+  --channel-default: #b6b5c3;
+  --channel-selected: #3b2e5b;
+  --interactive-normal: #b6b5c3;
+  --brand: #7953c9;
+  --brand-hover: #6e48bd;
+  --brand-dim: rgb(121 83 201 / 20%);
+  --on-brand: #fff;
+  --mention-text: #dbcaff;
+  --link: #c5acff;
+  --code-bg: #22232e;
+  --scroll-thumb: #373847;
+}
+:root[data-palette="twilight"][data-theme="light"] {
+  --bg-tertiary: #e3e1ec;
+  --bg-secondary: #edebf4;
+  --bg-secondary-alt: #e7e4f0;
+  --bg-primary: #f8f7fb;
+  --bg-floating: #fff;
+  --bg-input: #eeecf5;
+  --bg-modifier-hover: rgb(35 27 55 / 5%);
+  --bg-modifier-active: rgb(35 27 55 / 9%);
+  --bg-modifier-selected: #e6dcfc;
+  --bg-message-hover: rgb(35 27 55 / 4%);
+  --bg-mention: rgb(105 69 182 / 10%);
+  --border-mention: #6945b6;
+  --border: #d4cedf;
+  --text-normal: #272438;
+  --header-primary: #191727;
+  --text-muted: #605972;
+  --channel-default: #5b556d;
+  --channel-selected: #e6dcfc;
+  --interactive-normal: #5b556d;
+  --brand: #6945b6;
+  --brand-hover: #5836a2;
+  --brand-dim: rgb(105 69 182 / 14%);
+  --on-brand: #fff;
+  --mention-text: #53358b;
+  --link: #5b349f;
+  --code-bg: #eeecf5;
+  --scroll-thumb: #c7bed8;
 }
 
 /* 🍺 Пивная — тёмное дерево и янтарь */
@@ -4542,12 +4623,6 @@ mark {
   .composer-wrap { padding: 0 8px; }
   .composer, :root[data-design="islands"] .composer { gap: 0; padding: 4px; border-radius: 14px; }
   .composer textarea { min-width: 0; min-height: 44px; padding: 11px 6px; font-size: 16px; }
-  .composer > .composer-send {
-    justify-content: center;
-    border-radius: 12px;
-    color: var(--text-link);
-    background: var(--bg-modifier-active);
-  }
   .stage-controls { gap: 8px; }
 }
 
@@ -4566,6 +4641,7 @@ mark {
 }
 #stLock[aria-pressed="true"] { background: #484a50; }
 .palette-preview { margin-left: auto; width: 48px; height: 18px; border-radius: 6px; background: linear-gradient(110deg,var(--brand) 45%,var(--bg) 46%); border: 1px solid currentColor; }
+.palette-preview[data-sample="twilight"] { background: linear-gradient(110deg,#7953c9 45%,#15161e 46%); }
 .palette-preview[data-sample="frogs"] { background: linear-gradient(110deg,#739a72 45%,#d1e6c6 46%); }
 .palette-preview[data-sample="sheep"] { background: linear-gradient(110deg,#92bad2 45%,#eef8fa 46%); }
 .palette-preview[data-sample="beer"] { background: linear-gradient(110deg,#653f25 45%,#ebaa44 46%); }

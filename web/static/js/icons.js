@@ -19,10 +19,10 @@ const P = {
     '<rect x="2" y="6" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 10.5 22 7v10l-6-3.5z" fill="currentColor"/>',
   plus: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   plusCircle:
-    '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 7v10M7 12h10" stroke="var(--bg-secondary)" stroke-width="2.2" stroke-linecap="round"/>',
+    '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
   smile:
     '<circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="9" cy="10" r="1.3" fill="currentColor"/><circle cx="15" cy="10" r="1.3" fill="currentColor"/><path d="M8 14.5a5 5 0 0 0 8 0" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/>',
-  reply: '<path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z" fill="currentColor"/>',
+  reply: '<path d="M10 6l-6 6 6 6M4 12h9a7 7 0 0 1 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l4 4" stroke="currentColor" stroke-width="2"/>',
   trash:
     '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>',
@@ -33,10 +33,10 @@ const P = {
   keyboard: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M7 10h.01m5 0h.01m5 0h.01M8 15h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
   sparkle: '<path d="M12 2l2.7 7.3L22 12l-7.3 2.7L12 22l-2.7-7.3L2 12l7.3-2.7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
   users:
-    '<circle cx="9" cy="8" r="4" fill="currentColor"/><path d="M1.5 21a7.5 7.5 0 0 1 15 0z" fill="currentColor"/><circle cx="17" cy="7" r="3" fill="currentColor" opacity=".6"/><path d="M17.5 13a6 6 0 0 1 5 8h-4.5a9 9 0 0 0-2.5-7.5c.6-.3 1.3-.5 2-.5z" fill="currentColor" opacity=".6"/>',
+    '<circle cx="8.5" cy="7.5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 21v-2a6.5 6.5 0 0 1 13 0v2H2zM16 4.5a3 3 0 0 1 0 6M18 13.5A5.5 5.5 0 0 1 22 19v2h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   more: '<circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/>',
   menu: '<path d="M3 6h18M3 12h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-  send: '<path d="M3 11.5 21 3l-5.8 18-3.5-8-8.7-1.5Z M11.7 13 21 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  send: '<path d="M3 4l18 8-18 8 3.5-8L3 4zM6.5 12H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   chevron: '<path d="M7 9l5 5 5-5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   crown: '<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z" fill="currentColor"/>',
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
@@ -51,7 +51,7 @@ const P = {
   chevronRight: '<path d="M10 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
   up: '<path d="M7 14l5-5 5 5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/>',
   down: '<path d="M7 10l5 5 5-5" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/>',
-  pin: '<path d="M15 3l6 6-3 1-4 4 .5 4.5L13 20l-3.5-3.5L4 22l-.5-.5L9 16l-3.5-3.5L7 11l4.5.5 4-4z" fill="currentColor"/>',
+  pin: '<path d="M8 3h8v3l-1 1v5l3 3v1H6v-1l3-3V7L8 6V3zM12 16v5" transform="rotate(45 12 12)" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
   poll: '<rect x="3" y="4" width="18" height="4" rx="2" fill="currentColor" opacity=".45"/><rect x="3" y="4" width="12" height="4" rx="2" fill="currentColor"/><rect x="3" y="10" width="18" height="4" rx="2" fill="currentColor" opacity=".45"/><rect x="3" y="10" width="6" height="4" rx="2" fill="currentColor"/><rect x="3" y="16" width="18" height="4" rx="2" fill="currentColor" opacity=".45"/><rect x="3" y="16" width="15" height="4" rx="2" fill="currentColor"/>',
   play: '<circle cx="12" cy="12" r="11" fill="rgba(0,0,0,.6)"/><path d="M9.5 7.5v9l7.5-4.5z" fill="#fff"/>',
