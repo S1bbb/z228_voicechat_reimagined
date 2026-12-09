@@ -120,13 +120,15 @@
               <div class="messages-inner" id="messagesInner"></div>
             </div>
             <div class="composer-wrap">
-              <div class="composer-reply" id="replyBar" hidden></div>
-              <div class="composer-files" id="pendingFiles" hidden></div>
-              <div class="composer" id="composer">
-                <button class="icon-btn" id="attachBtn" type="button" title="Добавить" aria-label="Добавить" aria-haspopup="true" data-icon="plusCircle"></button>
-                <textarea id="composerInput" rows="1" placeholder="Написать…" maxlength="4000"></textarea>
-                <button class="icon-btn" id="emojiBtn" title="Эмодзи" data-icon="smile"></button>
-                <button class="icon-btn composer-send" id="sendBtn" type="button" title="Отправить сообщение" aria-label="Отправить сообщение" data-icon="send"></button>
+              <div class="composer-surface">
+                <div class="composer-reply" id="replyBar" hidden></div>
+                <div class="composer-files" id="pendingFiles" hidden></div>
+                <div class="composer" id="composer">
+                  <button class="icon-btn" id="attachBtn" type="button" title="Добавить" aria-label="Добавить" aria-haspopup="true" data-icon="plusCircle"></button>
+                  <textarea id="composerInput" rows="1" placeholder="Написать…" maxlength="4000"></textarea>
+                  <button class="icon-btn" id="emojiBtn" title="Эмодзи" data-icon="smile"></button>
+                  <button class="icon-btn composer-send" id="sendBtn" type="button" title="Отправить сообщение" aria-label="Отправить сообщение" data-icon="send"></button>
+                </div>
               </div>
               <div class="typing" id="typing"></div>
               <input type="file" id="fileInput" multiple hidden />

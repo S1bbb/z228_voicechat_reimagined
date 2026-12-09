@@ -1855,15 +1855,19 @@ function renderTyping() {
   const box = $("#typing");
   const m = S.typing.get(S.textId);
   const names = m ? [...m.keys()].filter((n) => n !== S.me.nickname) : [];
-  box.innerHTML = "";
-  if (!names.length) return;
-  const text =
-    names.length === 1
-      ? [h("b", null, names[0]), " печатает…"]
-      : names.length <= 3
-        ? [h("b", null, names.slice(0, -1).join(", ")), " и ", h("b", null, names[names.length - 1]), " печатают…"]
-        : ["Несколько человек печатают…"];
-  box.append(h("span.typing-dots", null, h("i"), h("i"), h("i")), h("span", null, ...text));
+  const keepBottom = Boolean(names.length) !== Boolean(box.childElementCount) && isAtBottom(2);
+  if (!names.length) {
+    box.replaceChildren();
+  } else {
+    const text =
+      names.length === 1
+        ? [h("b", null, names[0]), " печатает…"]
+        : names.length <= 3
+          ? [h("b", null, names.slice(0, -1).join(", ")), " и ", h("b", null, names[names.length - 1]), " печатают…"]
+          : ["Несколько человек печатают…"];
+    box.replaceChildren(h("span.typing-dots", null, h("i"), h("i"), h("i")), h("span", null, ...text));
+  }
+  if (keepBottom) scrollToBottom();
 }
 
 // ---------- редактирование ----------
