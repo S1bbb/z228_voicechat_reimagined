@@ -5091,11 +5091,10 @@ function setMobileDrawer(drawer) {
 
 function syncMembersPanel() {
   const app = $("#app");
-  const wide = wideMembersLayout.matches;
-  const hidden = wide && app.classList.contains("hide-members");
-  $("#members").hidden = hidden;
-  $("#membersResizer").hidden = hidden;
-  $("#membersToggle").setAttribute("aria-expanded", String(wide ? !hidden : app.classList.contains("show-members")));
+  const open = wideMembersLayout.matches ? !app.classList.contains("hide-members") : app.classList.contains("show-members");
+  app.classList.toggle("members-open", open);
+  $("#members").inert = !open;
+  $("#membersToggle").setAttribute("aria-expanded", String(open));
 }
 
 function setMobileSearch(open) {

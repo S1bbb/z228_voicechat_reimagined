@@ -315,9 +315,14 @@ a:hover {
 /* ---------- раскладка ---------- */
 
 .app {
+  --members-motion: 220ms;
+  --members-ease: cubic-bezier(0.24, 0.68, 0.32, 1);
   display: flex;
   height: 100vh;
   height: var(--app-height, 100dvh);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app { --members-motion: 0s; }
 }
 
 .install-steps { padding-inline-start: 24px; }
@@ -1443,6 +1448,9 @@ a:hover {
 
 /* ---------- участники ---------- */
 
+.members-slot {
+  display: contents;
+}
 .members {
   width: var(--members-w, 240px);
   position: relative;
@@ -2457,21 +2465,6 @@ a:hover {
 
 /* ---------- мобильные ---------- */
 
-@media (max-width: 1100px) {
-  .members {
-    display: none;
-  }
-  .app.show-members .members {
-    display: block;
-    position: fixed;
-    right: 0;
-    top: 48px;
-    bottom: 0;
-    z-index: 30;
-    box-shadow: var(--shadow);
-  }
-}
-
 @media (max-width: 760px), (max-width: 1000px) and (hover: none) and (orientation: landscape) {
   .only-mobile {
     display: inline-flex;
@@ -2494,11 +2487,6 @@ a:hover {
     padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
     bottom: auto;
     height: var(--app-height, 100dvh);
-  }
-  .is-iphone .app.show-members .members {
-    top: calc(48px + env(safe-area-inset-top));
-    bottom: env(safe-area-inset-bottom);
-    right: env(safe-area-inset-right);
   }
   .msg {
     padding-left: 64px;
@@ -3277,26 +3265,20 @@ body.dragging-user .channel {
   to { opacity: 1; translate: 0 0; }
 }
 
-@keyframes members-slide-in {
-  from {
-    translate: calc(100% + 12px + env(safe-area-inset-right)) 0;
-  }
-  to {
-    translate: 0 0;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .members {
-    animation: members-slide-in 200ms ease-out;
-  }
-}
-
 @media (min-width: 761px) and (hover: hover), (min-width: 761px) and (orientation: portrait), (min-width: 1001px) {
   .main {
+    --members-panel-width: var(--members-w, 240px);
+    --members-gap: 0px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) 0px 0px;
     grid-template-rows: auto minmax(0, 1fr);
+    transition: grid-template-columns var(--members-motion) var(--members-ease);
+  }
+  .app.members-open .main {
+    grid-template-columns: minmax(0, 1fr) var(--members-gap) var(--members-panel-width);
+  }
+  body.resizing .main {
+    transition: none;
   }
   .main-body {
     display: contents;
@@ -3318,10 +3300,28 @@ body.dragging-user .channel {
   #membersResizer {
     grid-column: 2;
     grid-row: 1 / -1;
+    visibility: hidden;
   }
-  .members {
+  .app.members-open #membersResizer {
+    visibility: visible;
+  }
+  /* The chat and the clipped panel share one animated grid. */
+  .members-slot {
+    display: block;
     grid-column: 3;
     grid-row: 1 / -1;
+    min-width: 0;
+    overflow: clip;
+    visibility: hidden;
+    transition: visibility 0s linear var(--members-motion);
+  }
+  .app.members-open .members-slot {
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  .members {
+    width: var(--members-panel-width);
+    height: 100%;
   }
   .main > .search-panel {
     grid-column: 1 / 2;
@@ -3329,17 +3329,13 @@ body.dragging-user .channel {
     top: 0;
   }
   @media (max-width: 1100px) {
-    .app.show-members .sidebar {
+    .sidebar {
       max-width: 32vw;
     }
-    .app.show-members .members {
-      position: relative;
-      inset: auto;
-      z-index: auto;
-      box-shadow: none;
-      width: min(var(--members-w, 240px), 26vw);
+    .main {
+      --members-panel-width: min(var(--members-w, 240px), 26vw);
     }
-    .app.show-members .header-search input {
+    .header-search input {
       width: clamp(90px, 14vw, 160px);
     }
   }
@@ -3354,6 +3350,7 @@ body.dragging-user .channel {
       border-radius: 16px;
     }
     & .main {
+      --members-gap: 10px;
       margin-left: 5px;
       background: transparent;
     }
@@ -3374,18 +3371,13 @@ body.dragging-user .channel {
       background: var(--bg-primary);
     }
     & #membersResizer {
-      width: 10px;
+      width: auto;
     }
     & #membersResizer::before {
       left: 1px;
     }
     & #membersResizer::after {
       left: 4px;
-    }
-    @media (max-width: 1100px) {
-      & .app.show-members .members {
-        margin-inline-start: 10px;
-      }
     }
     @media (prefers-reduced-motion: no-preference) {
       & :is(.sidebar, .main-header, .chat, .stage) {
@@ -4504,14 +4496,24 @@ mark {
   .sidebar .channel { min-height: 44px; }
   .drawer-close { flex: none; width: 44px; height: 44px; justify-content: center; }
   .members-mobile-header { align-items: center; justify-content: space-between; width: 100%; padding-inline: 8px 0; }
-  .app.show-members .members {
+  .members {
+    position: fixed;
     top: calc(var(--mobile-bar-h) + env(safe-area-inset-top));
     bottom: env(safe-area-inset-bottom);
     right: env(safe-area-inset-right);
     width: min(292px, 85vw);
     z-index: 34;
+    box-shadow: var(--shadow);
+    translate: calc(100% + 12px + env(safe-area-inset-right)) 0;
+    visibility: hidden;
+    transition: translate var(--members-motion) var(--members-ease), visibility 0s linear var(--members-motion);
   }
-  :root[data-design="islands"] .app.show-members .members {
+  .app.members-open .members {
+    translate: 0 0;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  :root[data-design="islands"] .members {
     top: calc(8px + env(safe-area-inset-top));
     bottom: calc(8px + env(safe-area-inset-bottom));
     right: calc(8px + env(safe-area-inset-right));
