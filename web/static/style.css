@@ -317,6 +317,8 @@ a:hover {
 .app {
   --members-motion: 220ms;
   --members-ease: cubic-bezier(0.24, 0.68, 0.32, 1);
+  --bottom-row-height: 50px;
+  --bottom-row-inset: 8px;
   display: flex;
   height: 100vh;
   height: var(--app-height, 100dvh);
@@ -737,7 +739,9 @@ a:hover {
 }
 
 .user-panel {
-  height: 52px;
+  height: var(--bottom-row-height);
+  flex-shrink: 0;
+  margin-block-end: var(--bottom-row-inset);
   padding: 0 8px;
   background: var(--bg-secondary-alt);
   display: flex;
@@ -1265,7 +1269,7 @@ a:hover {
 }
 
 .composer-wrap {
-  padding: 0 16px 8px;
+  padding: 0 16px var(--bottom-row-inset);
   flex-shrink: 0;
 }
 .composer-surface {
@@ -1276,7 +1280,8 @@ a:hover {
   display: flex;
   align-items: flex-end;
   gap: 4px;
-  padding: 6px 8px;
+  min-height: var(--bottom-row-height);
+  padding: calc((var(--bottom-row-height) - 32px) / 2) 8px;
 }
 .composer textarea {
   flex: 1;
@@ -1384,6 +1389,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-inline: 16px;
   padding-left: 4px;
 }
 .typing:empty {
@@ -2521,6 +2527,9 @@ a:hover {
   .composer-wrap {
     padding-inline: 8px;
   }
+  .typing {
+    margin-inline: 8px;
+  }
   .main-header-topic {
     display: none;
   }
@@ -3212,8 +3221,7 @@ body.dragging-user .channel {
     border-radius: 14px;
   }
   & .user-panel {
-    margin: 0 8px 8px;
-    height: 56px;
+    margin-inline: 8px;
     border-radius: 14px;
     gap: 4px;
   }
@@ -3244,7 +3252,7 @@ body.dragging-user .channel {
     padding: 0 10px 0 20px;
   }
   & .composer-surface { border-radius: 14px; }
-  & .composer { padding: 6px 10px; }
+  & .composer { padding-inline: 10px; }
   & .member {
     border-radius: 10px;
   }
@@ -4611,6 +4619,7 @@ mark {
     height: 44px;
     color: var(--text-muted);
   }
+  .app { --bottom-row-height: 52px; }
   .composer, :root[data-design="islands"] .composer { gap: 0; padding: 4px; }
   .composer textarea { min-width: 0; min-height: 44px; padding: 11px 6px; font-size: 16px; }
   .stage-controls { gap: 8px; }
