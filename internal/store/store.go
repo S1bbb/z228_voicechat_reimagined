@@ -449,10 +449,22 @@ func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
 }
 
 func (s *Store) CreateChannel(ctx context.Context, kind, name string) (Channel, error) {
+	return s.CreateChannelInFolder(ctx, kind, name, 0)
+}
+
+func (s *Store) CreateChannelInFolder(ctx context.Context, kind, name string, folderID int64) (Channel, error) {
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO channels(kind,name,position,created_at) SELECT ?,?,COALESCE(MAX(position),0)+1,? FROM channels WHERE kind=?`, kind, name, nowMs(), kind)
+		`INSERT INTO channels(kind,name,position,created_at,folder_id)
+		SELECT ?,?,COALESCE((SELECT MAX(position) FROM channels WHERE kind=? AND COALESCE(folder_id,0)=?),0)+1,?,NULLIF(?,0)
+		WHERE ?=0 OR EXISTS(SELECT 1 FROM channels WHERE id=? AND kind='folder')`,
+		kind, name, kind, folderID, nowMs(), folderID, folderID, folderID)
 	if err != nil {
 		return Channel{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Channel{}, err
+	} else if n == 0 {
+		return Channel{}, ErrNotFound
 	}
 	id, _ := res.LastInsertId()
 	return s.Channel(ctx, id)

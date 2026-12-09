@@ -530,29 +530,22 @@ a:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.channel-folder { margin: 8px 0 12px; }
-.folder-heading { display: flex; align-items: center; gap: 2px; }
-.folder-toggle {
+.folder-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.folder-title {
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 38px;
-  padding: 5px 6px;
-  border-radius: var(--radius);
-  color: var(--header-primary);
-  text-align: left;
-  font-weight: 650;
+  gap: 6px;
 }
-.folder-toggle { flex: 1; flex-wrap: wrap; min-width: 0; }
-.folder-toggle:hover { background: var(--bg-modifier-hover); }
-.folder-name { overflow-wrap: anywhere; min-width: 0; }
-.folder-chevron { display: inline-flex; }
-.folder-toggle[aria-expanded="false"] .folder-chevron { transform: rotate(-90deg); }
-.folder-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
-.folder-contents {
-  margin-left: 11px;
-  padding-left: 5px;
-  border-left: 1px solid var(--border);
+.folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .folder-empty { margin: 4px 8px; color: var(--text-muted); font-size: 12px; }
 .channel-role-tags {
@@ -4445,7 +4438,7 @@ mark {
   }
   .app .sidebar { visibility: hidden; width: min(326px, 88vw); }
   .app.show-sidebar .sidebar { visibility: visible; }
-  .sidebar .channel, .sidebar .folder-heading .category { min-height: 44px; }
+  .sidebar .channel { min-height: 44px; }
   .drawer-close { flex: none; width: 44px; height: 44px; justify-content: center; }
   .members-mobile-header { align-items: center; justify-content: space-between; width: 100%; padding-inline: 8px 0; }
   .app.show-members .members,
@@ -4490,15 +4483,26 @@ mark {
 #members button.member:hover, #members button.member:focus-visible { background-color: var(--hover); }
 #channels .channel-section { margin: 4px 0 12px; }
 .channel-section-heading { display: flex; align-items: center; gap: 4px; background: var(--bg-modifier-hover); border-radius: 6px; padding: 2px 4px; }
-.channel-section-toggle { flex: 1; display: flex; align-items: center; gap: 8px; padding: 6px; color: var(--header-primary); font: inherit; font-weight: 600; text-align: left; }
-.channel-section-toggle .cat-chevron { display: inline-flex; }
+.channel-section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px; color: var(--header-primary); font: inherit; font-weight: 600; text-align: left; }
+.channel-section-toggle .cat-chevron { display: inline-flex; flex: none; }
 .channel-section-toggle[aria-expanded="false"] .cat-chevron { transform: rotate(-90deg); }
 .channel-section-heading .icon-btn { width: 30px; height: 30px; }
 #channels .channel-section-list > .channel { padding-inline-start: 28px; gap: 9px; }
 #channels .channel-section-list > .channel.selected { background: var(--bg-modifier-selected); box-shadow: inset 3px 0 var(--brand); }
+#channels .channel.channel-text.selected {
+  background: rgb(255 255 255 / 9%);
+  box-shadow: none;
+  color: var(--header-primary);
+}
+:root[data-theme="light"] #channels .channel.channel-text.selected {
+  background: rgb(0 0 0 / 8%);
+}
+#channels .channel.channel-text.selected .ico {
+  color: var(--channel-default);
+}
 @media (pointer: coarse) {
   .channel-section-toggle, .channel-section-heading .icon-btn { min-height: 44px; }
-  .channel-section-heading .icon-btn { width: 44px; }
+  .channel-section-heading .icon-btn { width: 44px; flex: none; }
 }
 #stLock[aria-pressed="true"] { color: var(--brand); }
 .palette-preview { margin-left: auto; width: 48px; height: 18px; border-radius: 6px; background: linear-gradient(110deg,var(--brand) 45%,var(--bg) 46%); border: 1px solid currentColor; }

@@ -310,10 +310,17 @@ function onMessage(m) {
       return;
     case "history":
       return onHistory(m);
-    case "channel-created":
+    case "channel-created": {
+      const folderId = channelById(m.id)?.folderId;
+      if (folderId && collapsed[`folder-${folderId}`]) {
+        delete collapsed[`folder-${folderId}`];
+        lsSet("z228.collapsed", collapsed);
+        renderChannels();
+      }
       if (m.kind === "text") selectText(m.id);
       else toast("Голосовой канал создан.", "ok");
       return;
+    }
     case "channel-create-policy":
       S.channelCreateRestricted = m.restricted;
       renderChannels();
@@ -948,11 +955,11 @@ const DRAG_TYPE = "text/z228-user";
 
 const collapsed = lsGet("z228.collapsed", {});
 
-function channelSection(key, label, action) {
+function channelSection(key, label, ...actions) {
   const section = h("section.channel-section");
   const list = h("div.channel-section-list", { id: "channel-list-" + key });
   const toggle = h("button.channel-section-toggle", {
-    type: "button", "aria-controls": list.id,
+    type: "button", id: key, "aria-controls": list.id,
     onclick: () => {
       collapsed[key] = !collapsed[key];
       lsSet("z228.collapsed", collapsed);
@@ -964,7 +971,7 @@ function channelSection(key, label, action) {
     toggle.setAttribute("aria-expanded", String(!list.hidden));
   };
   sync();
-  section.append(h("div.channel-section-heading", null, toggle, action), list);
+  section.append(h("div.channel-section-heading", null, toggle, actions), list);
   return { section, list };
 }
 
@@ -987,21 +994,25 @@ function renderChannels() {
 
   for (const folder of S.folders || []) {
     const key = `folder-${folder.id}`;
-    const expanded = !collapsed[key];
-    const label = h("button.folder-toggle", { id: key, "aria-expanded": String(expanded), "aria-controls": `${key}-contents`, onclick: () => {
-      collapsed[key] = expanded;
-      lsSet("z228.collapsed", collapsed);
-      renderChannels();
-    } }, h("span.folder-chevron", { html: icon("chevron", 14) }), h("span.folder-name", null, folder.name), folder.access ? channelLock() : null, channelRoleTags(folder));
-    const manage = can("admin") ? h("button.icon-btn", { title: "Настройки папки", "aria-label": `Настройки папки ${folder.name}`, html: icon("gear", 16), onclick: (e) => folderMenu(folder, e.currentTarget) }) : null;
-    const children = h("div.folder-contents", { id: `${key}-contents`, hidden: !expanded });
-    if (expanded) {
-      const channels = S.channels.filter((ch) => ch.folderId === folder.id);
-      for (const ch of channels.filter((ch) => ch.kind === "text")) renderTextChannel(children, ch);
-      for (const ch of channels.filter((ch) => ch.kind === "voice")) renderVoiceChannel(children, ch);
-      if (!channels.length) children.append(h("p.folder-empty", null, "Нет каналов"));
-    }
-    root.append(h("div.channel-folder", null, h("div.folder-heading", null, label, manage), children));
+    const label = h("span.folder-label", null,
+      h("span.folder-title", null, h("span.folder-name", null, folder.name), folder.access ? channelLock() : null),
+      channelRoleTags(folder));
+    const add = canCreateChannels() ? h("button.icon-btn", {
+      type: "button", id: `${key}-add`, title: "Создать канал в папке",
+      "aria-label": `Создать канал в папке «${folder.name}»`, html: icon("plus", 16),
+      onclick: () => createChannelDialog("text", folder),
+    }) : null;
+    const manage = can("admin") ? h("button.icon-btn", {
+      type: "button", id: `${key}-menu`, title: "Настройки папки",
+      "aria-label": `Настройки папки «${folder.name}»`, html: icon("more", 18),
+      onclick: (e) => folderMenu(folder, e.currentTarget),
+    }) : null;
+    const { section, list } = channelSection(key, label, add, manage);
+    const channels = S.channels.filter((ch) => ch.folderId === folder.id);
+    for (const ch of channels.filter((ch) => ch.kind === "text")) renderTextChannel(list, ch);
+    for (const ch of channels.filter((ch) => ch.kind === "voice")) renderVoiceChannel(list, ch);
+    if (!channels.length) list.append(h("p.folder-empty", null, "Нет каналов"));
+    root.append(section);
   }
   const texts = channelSection("text", "Текстовые каналы", addBtn("text"));
   const voices = channelSection("voice", "Голосовые каналы", addBtn("voice"));
@@ -1016,8 +1027,9 @@ function renderTextChannel(root, ch) {
   const sel = S.view === "text" && S.textId === ch.id;
   root.append(
     h(
-      "button.channel" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
+      "button.channel.channel-text" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
       {
+        "aria-current": sel ? "true" : null,
         onclick: () => selectText(ch.id),
         oncontextmenu: (e) => channelMenu(e, ch),
       },
@@ -3050,7 +3062,7 @@ function roomDialog(ch = null) {
     } });
 }
 
-function createChannelDialog(kind) {
+function createChannelDialog(kind, folder = null) {
   let k = kind;
   const name = h("input", { maxlength: 50 });
   const rowT = h("button.radio-row.channel-kind", { type: "button", onclick: () => pick("text") }, h("span", { html: icon("hash", 22) }), h("span", null, h("b", null, "Текстовый"), h("span.muted.small", null, "Сообщения и файлы")));
@@ -3065,12 +3077,12 @@ function createChannelDialog(kind) {
   };
   pick(k);
   modal({
-    title: "Создать канал",
+    title: folder ? `Создать канал в «${folder.name}»` : "Создать канал",
     body: [h("div.label", { style: { marginBottom: "8px" } }, "Тип канала"), rowT, rowV, h("label.field", { style: { marginTop: "16px" } }, h("span", null, "Название"), name)],
     okText: "Создать",
     onOk: () => {
       if (!name.value.trim()) return false;
-      send("channel-create", { kind: k, name: name.value });
+      send("channel-create", { kind: k, name: name.value, folderId: folder?.id });
     },
   });
 }
@@ -3093,7 +3105,7 @@ function folderMenu(folder, anchor) {
       title: `Удалить папку «${folder.name}»?`, body: h("p", null, "Папка пуста."),
       okText: "Удалить", danger: true, onOk: () => send("folder-delete", { id: folder.id }),
     }), { iconName: "trash", danger: true }) : null,
-  ), anchor);
+  ), anchor, { side: "bottom" });
 }
 
 function moveChannelToFolder(ch) {

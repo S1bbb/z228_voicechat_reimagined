@@ -1040,7 +1040,14 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 			s.sendError("Укажите тип и название канала.")
 			return
 		}
-		ch, err := st.CreateChannel(ctx, m.Kind, name)
+		if m.FolderID != 0 {
+			folder, err := st.Channel(ctx, m.FolderID)
+			if err != nil || folder.Kind != "folder" || !h.canSee(ctx, s, folder) {
+				s.sendError("Папка не найдена.")
+				return
+			}
+		}
+		ch, err := st.CreateChannelInFolder(ctx, m.Kind, name, m.FolderID)
 		if err != nil {
 			s.sendError("Не удалось создать канал.")
 			return

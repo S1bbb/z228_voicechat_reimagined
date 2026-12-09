@@ -56,6 +56,40 @@ func TestFolderAccessAppliesToChannelsAndFiles(t *testing.T) {
 	}
 }
 
+func TestCreateChannelInFolderRequiresAccess(t *testing.T) {
+	h := testFolderHub(t)
+	ctx := context.Background()
+	st := h.opts.Store
+	folder, err := st.CreateChannel(ctx, "folder", "Команда")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetChannelRules(ctx, folder.ID, &store.ChannelRules{Members: []string{"алиса"}}); err != nil {
+		t.Fatal(err)
+	}
+	guest := &session{nickname: "Гость", out: make(chan []byte, 4)}
+	member := &session{nickname: "Алиса", accountVerified: true, out: make(chan []byte, 4)}
+	create := inMsg{Type: "channel-create", FolderID: folder.ID, Kind: "text", Name: "Обсуждение"}
+	h.handle(guest, &create)
+	h.handle(member, &create)
+	channels, err := st.Channels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, ch := range channels {
+		if ch.Name == create.Name {
+			count++
+			if ch.FolderID != folder.ID || h.canSee(ctx, guest, ch) || !h.canSee(ctx, member, ch) {
+				t.Fatalf("channel did not inherit folder access: %+v", ch)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("created %d channels, want one from the member with access", count)
+	}
+}
+
 func TestDelegatedCreationPermissions(t *testing.T) {
 	h := testFolderHub(t)
 	ctx := context.Background()
