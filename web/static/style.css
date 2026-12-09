@@ -332,9 +332,12 @@ a:hover {
 #loginInstall { display: block; min-height: 44px; margin-inline: auto; }
 
 .is-iphone {
+  --iphone-safe-top: env(safe-area-inset-top, 0px);
+  --iphone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --app-bottom-inset: var(--iphone-safe-bottom);
   & .app, & .settings, & .login, & .modal-backdrop {
-    padding: env(safe-area-inset-top) env(safe-area-inset-right)
-      env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: var(--iphone-safe-top) env(safe-area-inset-right)
+      var(--app-bottom-inset) env(safe-area-inset-left);
   }
   & .settings, & .login, & .modal-backdrop {
     bottom: auto;
@@ -343,7 +346,7 @@ a:hover {
   & .login {
     overflow-y: auto;
     padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
-      max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      max(16px, var(--app-bottom-inset)) max(16px, env(safe-area-inset-left));
   }
   & .login-card { padding: 20px; }
   & .modal-backdrop { overflow: auto; }
@@ -352,6 +355,16 @@ a:hover {
     min-width: 44px;
     min-height: 44px;
   }
+}
+
+:root.iphone-bottom-outside,
+:root.keyboard-open {
+  --app-bottom-inset: 0px;
+}
+.is-iphone:has(.app:not([hidden])),
+.is-iphone body:has(.app:not([hidden])),
+.is-iphone .app {
+  background: var(--bg-primary);
 }
 
 .sidebar {
@@ -2510,7 +2523,7 @@ a:hover {
     transform: none;
   }
   .is-iphone .sidebar {
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: var(--iphone-safe-top) 0 var(--app-bottom-inset) env(safe-area-inset-left);
     bottom: auto;
     height: var(--app-height, 100dvh);
   }
@@ -4589,7 +4602,7 @@ mark {
   .members {
     position: fixed;
     top: calc(var(--mobile-bar-h) + env(safe-area-inset-top));
-    bottom: env(safe-area-inset-bottom);
+    bottom: max(var(--app-bottom-inset, env(safe-area-inset-bottom)), var(--keyboard-inset, 0px));
     right: env(safe-area-inset-right);
     width: min(292px, 85vw);
     z-index: 34;
@@ -4605,7 +4618,7 @@ mark {
   }
   :root[data-design="islands"] .members {
     top: calc(8px + env(safe-area-inset-top));
-    bottom: calc(8px + env(safe-area-inset-bottom));
+    bottom: calc(8px + max(var(--app-bottom-inset, env(safe-area-inset-bottom)), var(--keyboard-inset, 0px)));
     right: calc(8px + env(safe-area-inset-right));
   }
   @media (prefers-reduced-motion: reduce) {
@@ -4620,7 +4633,7 @@ mark {
   .msg:has(.msg-more) { padding-inline-end: 48px; min-height: 44px; }
   .msg > .avatar { left: 10px; width: 34px; height: 34px; }
   .msg-header { flex-wrap: wrap; column-gap: 6px; row-gap: 0; }
-  .msg .msg-actions { display: none; }
+  .msg:is(:hover, .menu-open) .msg-actions { display: none; }
   .msg-more {
     position: absolute;
     inset-block-start: 0;

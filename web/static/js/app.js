@@ -4979,7 +4979,8 @@ function applyTheme() {
   document.documentElement.dataset.design = DESIGNS.some(([id]) => id === d) ? d : DEFAULT_SETTINGS.design;
   const p = S.settings.palette;
   document.documentElement.dataset.palette = PALETTES.some(([id]) => id === p) ? p : "default";
-  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue("--bg-tertiary").trim();
+  const chromeColor = isIPhone ? "--bg-primary" : "--bg-tertiary";
+  $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue(chromeColor).trim();
 }
 
 // ============================================================ вход
@@ -5005,16 +5006,47 @@ function showIPhoneInstall() {
 if (isIPhone) document.documentElement.classList.add("is-iphone");
 if (window.visualViewport) {
   const viewport = window.visualViewport;
-  const resizeForKeyboard = () => {
+  const portrait = matchMedia("(orientation: portrait)");
+  const syncMobileViewport = () => {
     const root = document.documentElement;
-    if (mobileLayout.matches && viewport.scale === 1 && window.innerHeight - viewport.height > 100) {
-      root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
+    const height = window.innerHeight;
+    const visualBottom = viewport.height + Math.max(viewport.offsetTop, 0);
+    const overlap = Math.max(0, Math.round(height - visualBottom));
+    const editable = document.activeElement?.matches("textarea, input, [contenteditable='true']");
+    const keyboardOpen = mobileLayout.matches && editable && viewport.scale === 1 && height - viewport.height > 100;
+    const keepBottom = mobileLayout.matches && S.ready && S.view === "text" && isAtBottom(2);
+    root.classList.toggle("keyboard-open", Boolean(keyboardOpen));
+    if (keyboardOpen) {
+      root.style.setProperty("--app-height", `${Math.round(Math.min(height, visualBottom))}px`);
+      root.style.setProperty("--keyboard-inset", `${overlap}px`);
     } else {
       root.style.removeProperty("--app-height");
+      root.style.removeProperty("--keyboard-inset");
     }
+
+    if (isIPhone && isHomeScreen() && portrait.matches && viewport.scale === 1 &&
+        Math.abs(viewport.height - height) <= 3 && Math.abs(viewport.offsetTop) <= 1) {
+      const style = getComputedStyle(root);
+      const top = parseFloat(style.getPropertyValue("--iphone-safe-top"));
+      const bottom = parseFloat(style.getPropertyValue("--iphone-safe-bottom"));
+      const lostHeight = screen.height - height;
+      // Some iPhone Home Screen apps lose one status-bar height below the viewport (WebKit bug 313800).
+      root.classList.toggle("iphone-bottom-outside",
+        bottom > 0 && top > bottom && lostHeight >= bottom && Math.abs(lostHeight - top) <= 3);
+    }
+    if (keepBottom) scrollToBottom();
   };
-  viewport.addEventListener("resize", resizeForKeyboard);
-  window.addEventListener("resize", resizeForKeyboard);
+  viewport.addEventListener("resize", syncMobileViewport);
+  viewport.addEventListener("scroll", syncMobileViewport);
+  window.addEventListener("resize", syncMobileViewport);
+  window.addEventListener("pageshow", syncMobileViewport);
+  portrait.addEventListener("change", () => {
+    document.documentElement.classList.remove("iphone-bottom-outside");
+    syncMobileViewport();
+  });
+  document.addEventListener("focusin", syncMobileViewport);
+  document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
+  syncMobileViewport();
 }
 $("#loginInstall").onclick = showIPhoneInstall;
 
