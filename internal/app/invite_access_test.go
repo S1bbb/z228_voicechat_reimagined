@@ -95,3 +95,54 @@ func TestPasswordProtectedServerAdmitsAccountAcrossDevices(t *testing.T) {
 		t.Fatal("admitted account could not sign in simultaneously on a second device")
 	}
 }
+
+func TestBanRevokesSharedInviteWithoutRemovingOtherParticipants(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Hub{opts: Options{Store: st}, guard: newGuard(), sessions: make(map[string]*session)}
+	ctx := context.Background()
+	const invite = "shared-invite"
+	if err := st.CreateInvite(ctx, invite, "", "admin", 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	newSession := func() *session {
+		return &session{ip: "127.0.0.1", out: make(chan []byte, 32)}
+	}
+	target, guest := newSession(), newSession()
+	targetHello := &inMsg{Nickname: "Гость", ClientID: "banned-device", Password: invite}
+	if !h.register(target, targetHello) {
+		t.Fatal("target could not enter with the shared invite")
+	}
+	guestHello := &inMsg{Nickname: "Участник", ClientID: "guest-device", Password: invite}
+	if !h.register(guest, guestHello) {
+		t.Fatal("second participant could not enter with the shared invite")
+	}
+	h.unregister(target)
+	admin := newSession()
+	admin.nickname, admin.admin = "admin", true
+	h.handleBans(admin, &inMsg{Type: "ban", Name: "гость"})
+	if h.sessions[guest.id] != guest {
+		t.Fatal("another participant's session was removed")
+	}
+	if banned, err := st.IsBanned(ctx, "Гость", "banned-device"); err != nil || !banned {
+		t.Fatalf("target ban was not recorded: banned=%v err=%v", banned, err)
+	}
+	targetHello.Password = ""
+	if h.register(newSession(), targetHello) {
+		t.Fatal("banned target could still use their saved access")
+	}
+	if _, err := st.GetInvite(ctx, invite); err != store.ErrNotFound {
+		t.Fatalf("shared invite was not revoked: %v", err)
+	}
+	h.unregister(guest)
+	guestHello.Password = ""
+	if !h.register(newSession(), guestHello) {
+		t.Fatal("previously admitted participant could not reconnect after the ban")
+	}
+	if h.register(newSession(), &inMsg{Nickname: "Новичок", ClientID: "new-device", Password: invite}) {
+		t.Fatal("a new participant could use the revoked invite")
+	}
+}

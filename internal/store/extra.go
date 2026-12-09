@@ -186,10 +186,37 @@ type Ban struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-func (s *Store) AddBan(ctx context.Context, nick, clientID, by string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO bans(nick,client_id,created_by,created_at) VALUES(?,?,?,?)`,
-		strings.ToLower(nick), clientID, by, nowMs())
-	return err
+// AddBan records the ban and revokes the invite in the same transaction. An admitted
+// participant can reconnect without an invite, so fall back to their last recorded invite.
+func (s *Store) AddBan(ctx context.Context, nick, clientID, by, inviteCode string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	key := strings.ToLower(nick)
+	res, err := tx.ExecContext(ctx, `INSERT INTO bans(nick,client_id,created_by,created_at)
+		SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM bans WHERE nick=?)`, key, clientID, by, nowMs(), key)
+	if err != nil {
+		return err
+	}
+	inserted, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if inserted == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM invites WHERE code=COALESCE(NULLIF(?, ''), (
+		SELECT code FROM invite_clients
+		WHERE client_id=? OR nick=? COLLATE NOCASE
+		   OR nick=(SELECT nick FROM members WHERE nick_key=?)
+		ORDER BY first_at DESC, code LIMIT 1
+	))`, inviteCode, "account:"+key, nick, key)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) RemoveBan(ctx context.Context, id int64) error {

@@ -110,8 +110,7 @@ func (h *Hub) sendBans(s *session) {
 }
 
 // handleBans: ban {sessionId | name}, unban {id}, bans.
-// Бан закрывает ник и браузер, отключает человека и стирает у него ключ; разовый ключ, по которому
-// он вошёл, удаляется. Вернуться можно только после разбана — и заново вставив ссылку.
+// Бан отключает все сессии выбранного человека. Отзыв приглашения закрывает вход для новых людей.
 func (h *Hub) handleBans(s *session, m *inMsg) {
 	ctx := context.Background()
 	st := h.opts.Store
@@ -151,14 +150,9 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 			s.sendError("Администратора забанить нельзя.")
 			return
 		}
-		if err := st.AddBan(ctx, nick, clientID, s.nickname); err != nil {
+		if err := st.AddBan(ctx, nick, clientID, s.nickname, code); err != nil {
 			s.sendError("Не удалось забанить.")
 			return
-		}
-		if code != "" {
-			if inv, err := st.GetInvite(ctx, code); err == nil && inv.MaxUses == 1 {
-				_ = st.DeleteInvite(ctx, code)
-			}
 		}
 		log.Printf("%s забанил %s", s.nickname, nick)
 		for _, target := range targets {
@@ -170,6 +164,9 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 			}(target)
 		}
 		h.broadcast("member-gone", map[string]any{"nickname": nick}, nil)
+		if h.can(s, PermInvites) {
+			h.sendInvites(s)
+		}
 	case "unban":
 		if err := st.RemoveBan(ctx, m.ID); err != nil {
 			s.sendError("Не удалось разбанить.")

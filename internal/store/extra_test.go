@@ -84,7 +84,7 @@ func TestBansMembersDMsPerms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.AddBan(ctx, "Коля", "client-k", "admin"); err != nil {
+	if err := s.AddBan(ctx, "Коля", "client-k", "admin", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
