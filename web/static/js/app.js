@@ -1154,10 +1154,8 @@ function renderUserPanel() {
   $("#meName").textContent = S.me.nickname;
   $("#meStatus").textContent = S.admin ? "Админ · в сети" : "В сети";
   const micOff = S.muted || S.deafened || voice.serverMuted;
-  $("#micBtn").innerHTML = icon(micOff ? "micOff" : "mic", 20);
   $("#micBtn").classList.toggle("off", micOff);
   $("#micBtn").title = micOff ? "Включить микрофон (Ctrl+Shift+M)" : "Выключить микрофон (Ctrl+Shift+M)";
-  $("#deafBtn").innerHTML = icon(S.deafened ? "headphonesOff" : "headphones", 20);
   $("#deafBtn").classList.toggle("off", S.deafened);
   $("#deafBtn").title = S.deafened ? "Включить звук (Ctrl+Shift+D)" : "Выключить звук (Ctrl+Shift+D)";
   $("#stMic").innerHTML = icon(micOff ? "micOff" : "mic", 24);

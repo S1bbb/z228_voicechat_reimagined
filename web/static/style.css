@@ -778,6 +778,12 @@ a:hover {
 .user-panel .status-dot {
   border-color: var(--bg-secondary-alt);
 }
+.user-panel > .icon-btn:not(.off) {
+  color: var(--text-normal);
+}
+.user-panel > .icon-btn:not(.off) .audio-off-mark {
+  display: none;
+}
 
 /* ---------- основная область ---------- */
 
@@ -3220,6 +3226,8 @@ body.dragging-user .channel {
   & .voice-panel .icon-btn,
   & .user-panel > .icon-btn {
     border-radius: 10px;
+  }
+  & .voice-panel .icon-btn {
     background: var(--bg-input);
   }
   & .voice-panel .icon-btn:hover,
