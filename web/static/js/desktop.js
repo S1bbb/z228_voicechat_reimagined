@@ -3,7 +3,7 @@
 // Rust → страница: window.dispatchEvent(new CustomEvent("z228-desktop", {detail: {type, ...}}))
 //   type: "ptt" {down} — глобальная клавиша рации (задержку отпускания уже отсчитал Rust),
 //         "mute-toggle", "deafen-toggle", "update-available" {version, notes}, "update-progress" {pct},
-//         "update-none", "update-error" {message}, "hotkeys-blocked" {app}.
+//         "update-installing", "update-none", "update-error" {message}, "hotkeys-blocked" {app}.
 // Страница → Rust: window.__TAURI__.core.invoke("desktop_*", ...).
 
 export const isDesktop = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
@@ -15,6 +15,8 @@ let lastReport = "";
 let reportTimer = 0;
 let lastReportAt = 0;
 let updateBar = null;
+let installing = false;
+const updateAttemptKey = "z228.desktop.updateAttempt";
 
 export function invoke(cmd, args) {
   return window.__TAURI__.core.invoke(cmd, args || {});
@@ -41,8 +43,9 @@ export async function initDesktop(opts) {
   document.documentElement.classList.add("is-desktop");
   window.addEventListener("z228-desktop", (e) => onEvent(e.detail || {}));
   await refreshInfo();
+  if (info) checkPreviousUpdate();
   // обновление нашлось ещё до загрузки страницы
-  if (info && info.update) showUpdateBar(`Доступно обновление ${info.update.version}`, true);
+  if (info && info.update && !installing) showUpdateAvailable(info.update.version);
   // запасной опрос: события состояния и так приходят, но вдруг что-то пропустили
   setInterval(reportState, 1000);
 }
@@ -99,17 +102,18 @@ function onEvent(d) {
       api.leaveVoice();
       return;
     case "update-available":
-      showUpdateBar(`Доступно обновление ${d.version}`, true);
+      if (!installing) showUpdateAvailable(d.version);
       return;
     case "update-progress":
-      showUpdateBar(`Загрузка обновления… ${Math.round(d.pct || 0)}%`, false);
+      showUpdateBar(d.pct >= 100 ? "Проверка обновления…" : `Загрузка обновления… ${Math.round(d.pct || 0)}%`);
+      return;
+    case "update-installing":
+      showUpdateBar("Запуск установщика…");
       return;
     case "update-none":
       api.toast("Установлена последняя версия.", "ok");
       return;
     case "update-error":
-      if (updateBar) updateBar.remove();
-      updateBar = null;
       api.toast("Обновление: " + (d.message || "ошибка"), "error");
       return;
     case "hotkeys-blocked":
@@ -121,7 +125,32 @@ function onEvent(d) {
   }
 }
 
-function showUpdateBar(text, withButton) {
+function saveUpdateAttempt(version) {
+  try {
+    if (version && info?.version) {
+      localStorage.setItem(updateAttemptKey, JSON.stringify({ from: info.version, to: version }));
+    } else {
+      localStorage.removeItem(updateAttemptKey);
+    }
+  } catch {} // Настройки хранилища не должны мешать установке.
+}
+
+function checkPreviousUpdate() {
+  let attempt;
+  try {
+    attempt = JSON.parse(localStorage.getItem(updateAttemptKey));
+  } catch {}
+  saveUpdateAttempt(null);
+  if (attempt && attempt.from === info.version) {
+    api.toast(`Обновление ${attempt.to} не установилось. Сейчас открыта версия ${info.version}.`, "error");
+  }
+}
+
+function showUpdateAvailable(version) {
+  showUpdateBar(`Доступно обновление ${version}`, version);
+}
+
+function showUpdateBar(text, version) {
   if (!updateBar) {
     updateBar = document.createElement("div");
     updateBar.className = "desktop-update";
@@ -131,13 +160,23 @@ function showUpdateBar(text, withButton) {
   const span = document.createElement("span");
   span.textContent = text;
   updateBar.append(span);
-  if (withButton) {
+  if (version) {
     const go = document.createElement("button");
     go.className = "btn btn-sm btn-primary";
     go.textContent = "Обновить и перезапустить";
-    go.onclick = () => {
-      showUpdateBar("Загрузка обновления…", false);
-      invoke("desktop_install_update").catch((e) => onEvent({ type: "update-error", message: String(e) }));
+    go.onclick = async () => {
+      if (installing) return;
+      installing = true;
+      saveUpdateAttempt(version);
+      showUpdateBar("Загрузка обновления…");
+      try {
+        await invoke("desktop_install_update");
+      } catch (e) {
+        saveUpdateAttempt(null);
+        installing = false;
+        showUpdateAvailable(version);
+        onEvent({ type: "update-error", message: String(e) });
+      }
     };
     const later = document.createElement("button");
     later.className = "btn btn-sm";
