@@ -1029,7 +1029,7 @@ function renderTextChannel(root, ch) {
   const sel = S.view === "text" && S.textId === ch.id;
   root.append(
     h(
-      "button.channel.channel-text" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
+      "button.channel" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
       {
         "aria-current": sel ? "true" : null,
         onclick: () => selectText(ch.id),
@@ -1044,15 +1044,16 @@ function renderTextChannel(root, ch) {
 }
 
 function renderVoiceChannel(root, ch) {
-  const mine = myVoiceChannel();
+  const joined = myVoiceChannel() === ch.id;
   const sel = S.view === "voice" && S.stageVoiceId === ch.id;
   root.append(
     h(
-      "button.channel" + (sel ? ".selected" : "") + (mine === ch.id ? ".unread" : ""),
+      "button.channel" + (sel ? ".selected" : "") + (joined ? ".joined" : ""),
       {
+        "aria-current": sel ? "true" : null,
         onclick: () => joinVoice(ch.id),
         oncontextmenu: (e) => channelMenu(e, ch),
-        title: "Нажмите, чтобы подключиться",
+        title: joined ? "Вы подключены к этому каналу" : "Подключиться",
         // сюда можно перетащить участника из другого голосового канала
         ondragover: (e) => {
           if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
