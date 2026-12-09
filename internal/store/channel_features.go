@@ -25,7 +25,7 @@ type ChannelRules struct {
 func scanChannel(row interface{ Scan(...any) error }) (Channel, error) {
 	var c Channel
 	var access, inherited string
-	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.Position, &access, &c.FolderID, &inherited); err != nil {
+	if err := row.Scan(&c.ID, &c.Kind, &c.Name, &c.Position, &access, &c.FolderID, &inherited, &c.VoiceLimit); err != nil {
 		return c, err
 	}
 	if inherited != "" {
@@ -41,6 +41,19 @@ func scanChannel(row interface{ Scan(...any) error }) (Channel, error) {
 		}
 	}
 	return c, nil
+}
+
+func (s *Store) SetVoiceLimit(ctx context.Context, id int64, limit int) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE channels SET voice_limit=? WHERE id=? AND kind='voice'`, limit, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) SetChannelRules(ctx context.Context, id int64, rules *ChannelRules) error {

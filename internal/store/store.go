@@ -28,6 +28,7 @@ type Channel struct {
 	Access       *ChannelRules `json:"access,omitempty"`
 	FolderID     int64         `json:"folderId,omitempty"`
 	FolderAccess *ChannelRules `json:"-"`
+	VoiceLimit   int           `json:"voiceLimit,omitempty"`
 }
 
 type Attachment struct {
@@ -419,7 +420,7 @@ func (s *Store) Folders(ctx context.Context) ([]Channel, error) {
 	return s.listChannels(ctx, `WHERE c.kind='folder' ORDER BY c.position, c.id`)
 }
 
-const channelSelect = `SELECT c.id,c.kind,c.name,c.position,c.access,COALESCE(c.folder_id,0),COALESCE(f.access,'')
+const channelSelect = `SELECT c.id,c.kind,c.name,c.position,c.access,COALESCE(c.folder_id,0),COALESCE(f.access,''),c.voice_limit
  FROM channels c LEFT JOIN channels f ON f.id=c.folder_id `
 
 func (s *Store) listChannels(ctx context.Context, suffix string) ([]Channel, error) {

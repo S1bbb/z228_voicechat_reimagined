@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +48,13 @@ type Hub struct {
 	channelCreateRestricted atomic.Bool
 	accountMu               sync.RWMutex
 	passwordSlots           chan struct{}
+
+	channelBroadcastMu sync.Mutex
+	// voiceMu serializes voice transitions and protects live room state. Acquire it before mu.
+	voiceMu              sync.Mutex
+	nextTemporaryVoiceID int64
+	temporaryVoice       map[int64]temporaryVoiceRoom
+	voiceLocks           map[int64]string
 
 	mu       sync.Mutex
 	sessions map[string]*session // по id сессии
@@ -134,6 +140,7 @@ type inMsg struct {
 	Dir             int                      `json:"dir"`
 	SessionID       string                   `json:"sessionId"`
 	JoinID          string                   `json:"joinId"`
+	VoiceLimit      *int                     `json:"voiceLimit"`
 	Keys            []string                 `json:"keys"`
 	RequiredRoleID  int64                    `json:"requiredRoleId"`
 	ChannelIDs      []int64                  `json:"channelIds"`
@@ -449,10 +456,6 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		h.dropSession(old)
 	}
 
-	channels, err := h.opts.Store.Channels(context.Background())
-	if err != nil {
-		log.Printf("channels: %v", err)
-	}
 	roles, userRoles, err := h.opts.Store.Roles(context.Background())
 	if err != nil {
 		log.Printf("roles: %v", err)
@@ -467,6 +470,11 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	}
 	members, _ := h.opts.Store.Members(ctx, 300)
 	dms, _ := h.opts.Store.DMsOf(ctx, nick)
+	h.channelBroadcastMu.Lock()
+	channels, voiceMetadata, err := h.channelState(ctx)
+	if err != nil {
+		log.Printf("channels: %v", err)
+	}
 	h.mu.Lock()
 	users := h.usersLocked()
 	isAdmin := s.admin
@@ -478,7 +486,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		"nickname":                nick,
 		"admin":                   isAdmin,
 		"server":                  map[string]any{"name": h.opts.ServerName, "slogan": h.opts.ServerSlogan},
-		"channels":                visible,
+		"channels":                channelViews(visible, voiceMetadata),
 		"folders":                 h.visibleChannels(ctx, s, folders),
 		"users":                   h.visiblePresence(ctx, s, users, channels),
 		"maxUploadBytes":          h.opts.MaxUploadBytes,
@@ -495,6 +503,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	ready["accountToken"] = token
 	h.addLabelVisibility(s, ready, roles, userRoles, visible)
 	s.send("ready", ready)
+	h.channelBroadcastMu.Unlock()
 	log.Printf("+ %s", nick)
 	h.broadcastPresence()
 	h.broadcast("member", map[string]any{"member": seen}, s)
@@ -502,17 +511,16 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 }
 
 func (h *Hub) dropSession(s *session) {
+	h.voiceMu.Lock()
 	h.mu.Lock()
 	h.removeLocked(s)
-	peer := s.peer
-	s.peer = nil
-	s.voiceChannel = 0
 	h.mu.Unlock()
-	if peer != nil {
-		peer.Close()
-	}
-	h.trackVoice(s, 0)
+	channelsChanged := h.leaveVoiceLocked(s)
+	h.voiceMu.Unlock()
 	s.requestClose()
+	if channelsChanged {
+		h.broadcastChannels()
+	}
 }
 
 func (h *Hub) removeLocked(s *session) bool {
@@ -535,16 +543,12 @@ func (h *Hub) sessionsForNickLocked(nick string) []*session {
 }
 
 func (h *Hub) unregister(s *session) {
+	h.voiceMu.Lock()
 	h.mu.Lock()
 	removed := h.removeLocked(s)
-	peer := s.peer
-	s.peer = nil
-	s.voiceChannel = 0
 	h.mu.Unlock()
-	if peer != nil {
-		peer.Close()
-	}
-	h.trackVoice(s, 0)
+	channelsChanged := h.leaveVoiceLocked(s)
+	h.voiceMu.Unlock()
 	if s.nickname != "" {
 		if seen, err := h.opts.Store.Seen(context.Background(), s.nickname); err == nil {
 			h.broadcast("member", map[string]any{"member": seen}, nil)
@@ -552,7 +556,7 @@ func (h *Hub) unregister(s *session) {
 	}
 	if removed {
 		log.Printf("- %s", s.nickname)
-		h.broadcastPresence()
+		h.publishVoiceChange(channelsChanged)
 	}
 }
 
@@ -583,8 +587,14 @@ func (h *Hub) broadcast(typ string, payload map[string]any, except *session) {
 }
 
 func (h *Hub) broadcastPresence() {
+	h.channelBroadcastMu.Lock()
+	defer h.channelBroadcastMu.Unlock()
+	h.broadcastPresenceLocked()
+}
+
+func (h *Hub) broadcastPresenceLocked() {
 	ctx := context.Background()
-	channels, _ := h.opts.Store.Channels(ctx)
+	channels, _, _ := h.channelState(ctx)
 	h.mu.Lock()
 	users := h.usersLocked()
 	h.mu.Unlock()
@@ -594,8 +604,10 @@ func (h *Hub) broadcastPresence() {
 }
 
 func (h *Hub) broadcastChannels() {
+	h.channelBroadcastMu.Lock()
+	defer h.channelBroadcastMu.Unlock()
 	ctx := context.Background()
-	channels, err := h.opts.Store.Channels(ctx)
+	channels, voiceMetadata, err := h.channelState(ctx)
 	if err != nil {
 		log.Printf("channels: %v", err)
 		return
@@ -611,17 +623,17 @@ func (h *Hub) broadcastChannels() {
 	}
 	for _, s := range h.sessionList(nil) {
 		visible := h.visibleChannels(ctx, s, channels)
-		payload := map[string]any{"channels": visible, "folders": h.visibleChannels(ctx, s, folders)}
+		payload := map[string]any{"channels": channelViews(visible, voiceMetadata), "folders": h.visibleChannels(ctx, s, folders)}
 		h.addLabelVisibility(s, payload, roles, assignments, visible)
 		s.send("channels", payload)
 		h.mu.Lock()
-		peer, room := s.peer, s.voiceChannel
+		room := s.voiceChannel
 		h.mu.Unlock()
-		if peer != nil && !hasChannel(visible, room) {
-			peer.Close()
+		if room != 0 && !hasChannel(visible, room) {
+			h.disconnectUnavailableVoice(s)
 		}
 	}
-	h.broadcastPresence()
+	h.broadcastPresenceLocked()
 }
 
 func hasChannel(list []store.Channel, id int64) bool {
@@ -832,16 +844,17 @@ func (h *Hub) handle(s *session, m *inMsg) {
 	case "dms":
 		h.sendDMs(strings.ToLower(s.nickname))
 
-	case "voice-join":
-		h.voiceJoin(s, m.ChannelID, m.JoinID)
+	case "voice-join", "voice-temp-create":
+		h.voiceJoin(s, m)
 
 	case "voice-leave":
-		h.mu.Lock()
-		peer := s.peer
-		h.mu.Unlock()
-		if peer != nil {
-			peer.Close() // onClosed обновит присутствие
-		}
+		h.voiceLeave(s, m.JoinID)
+
+	case "voice-set-limit":
+		h.setVoiceLimit(s, m)
+
+	case "voice-lock":
+		h.setVoiceLock(s, m)
 
 	case "voice-state":
 		h.mu.Lock()
@@ -1017,78 +1030,6 @@ func (h *Hub) handle(s *session, m *inMsg) {
 	}
 }
 
-func (h *Hub) voiceJoin(s *session, channelID int64, joinID string) {
-	ctx := context.Background()
-	ch, err := h.opts.Store.Channel(ctx, channelID)
-	if err != nil || ch.Kind != "voice" || !h.canSee(ctx, s, ch) {
-		s.sendError("Голосовой канал не найден.")
-		return
-	}
-	// Пустой joinId шлют страницы старой версии (до F5) — для них проверка просто совпадает с "".
-	if len(joinID) > 64 {
-		joinID = joinID[:64]
-	}
-	h.mu.Lock()
-	old := s.peer
-	s.peer = nil
-	s.joinID = joinID
-	h.mu.Unlock()
-	if old != nil {
-		old.Close()
-	}
-
-	var peer *sfu.Peer
-	onClosed := func() {
-		h.mu.Lock()
-		changed := s.peer == peer && peer != nil
-		if changed {
-			s.peer = nil
-			s.qAt = time.Time{}
-			s.voiceChannel = 0
-			s.screen = false
-			s.camera = false
-		}
-		h.mu.Unlock()
-		if changed {
-			// lost: связь оборвалась (сменилась сеть, клиент завис) — клиент перезайдёт сам
-			s.send("voice-left", map[string]any{"joinId": joinID, "reconnect": peer.Lost()})
-			h.trackVoice(s, 0)
-			h.broadcastPresence()
-		}
-	}
-	// Все сообщения этого соединения помечаем joinId, чтобы клиент отбросил хвосты прошлых входов.
-	signal := func(typ string, payload map[string]any) {
-		if payload == nil {
-			payload = map[string]any{}
-		}
-		payload["joinId"] = joinID
-		s.send(typ, payload)
-	}
-	// Сигнал «voice-joined» должен уйти раньше первого offer.
-	signal("voice-joined", map[string]any{"channelId": channelID})
-	peer, err = h.opts.SFU.Join(strconv.FormatInt(channelID, 10), s.id, signal, onClosed)
-	if err != nil {
-		log.Printf("RTC join: %v", err)
-		signal("voice-left", map[string]any{"message": "Не удалось подключиться к голосу."})
-		h.trackVoice(s, 0)
-		return
-	}
-	h.mu.Lock()
-	peer.SetAudioMode(s.audioMode)
-	peer.SetMicOff(s.muted || s.deafened)
-	s.peer = peer
-	s.voiceChannel = channelID
-	s.screen = false
-	s.camera = false
-	h.mu.Unlock()
-	h.trackVoice(s, channelID)
-	if current, err := h.opts.Store.Channel(ctx, channelID); err != nil || !h.canSee(ctx, s, current) {
-		peer.Close()
-		return
-	}
-	h.broadcastPresence()
-}
-
 func (h *Hub) handleAdmin(s *session, m *inMsg) {
 	ctx := context.Background()
 	st := h.opts.Store
@@ -1180,8 +1121,10 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 		return
 	case "move-voice":
 		// перенести человека в другой голосовой канал: соединение переподключает сам клиент
-		ch, err := st.Channel(ctx, m.ID)
-		if err != nil || ch.Kind != "voice" || !h.canSee(ctx, s, ch) {
+		h.voiceMu.Lock()
+		defer h.voiceMu.Unlock()
+		ch, err := h.voiceChannelLocked(ctx, m.ID)
+		if err != nil || !h.canSee(ctx, s, ch) {
 			s.sendError("Голосовой канал не найден.")
 			return
 		}
@@ -1189,8 +1132,12 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 		target := h.sessions[m.SessionID]
 		inVoice := target != nil && target.voiceChannel != 0
 		h.mu.Unlock()
-		if !inVoice || !h.canSee(ctx, target, ch) {
+		if !inVoice {
 			s.sendError("Человек не в голосовом канале.")
+			return
+		}
+		if _, message := h.voiceCanEnterLocked(ctx, target, ch); message != "" {
+			s.sendError(message)
 			return
 		}
 		target.send("voice-move", map[string]any{"channelId": ch.ID, "by": s.nickname})
@@ -1226,13 +1173,9 @@ func (h *Hub) handleAdmin(s *session, m *inMsg) {
 	case "disconnect-voice":
 		h.mu.Lock()
 		target := h.sessions[m.SessionID]
-		var peer *sfu.Peer
-		if target != nil {
-			peer = target.peer
-		}
 		h.mu.Unlock()
-		if peer != nil {
-			peer.Close()
+		if target != nil {
+			h.voiceLeave(target, "")
 		}
 		return
 	}

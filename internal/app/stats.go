@@ -12,7 +12,7 @@ import (
 const voiceTouchEvery = time.Minute
 
 // trackVoice — человек теперь в голосовом канале ch (0 — вышел из голоса).
-func (h *Hub) trackVoice(s *session, ch int64) {
+func (h *Hub) trackVoice(s *session, ch int64, name string) {
 	h.mu.Lock()
 	if s.vsCh == ch {
 		h.mu.Unlock()
@@ -32,10 +32,6 @@ func (h *Hub) trackVoice(s *session, ch int64) {
 	}
 	if ch == 0 || s.nickname == "" {
 		return
-	}
-	name := ""
-	if c, err := st.Channel(ctx, ch); err == nil {
-		name = c.Name
 	}
 	id, err := st.VoiceStart(ctx, s.nickname, ch, name, now)
 	if err != nil {
@@ -85,7 +81,7 @@ func (h *Hub) sendVoiceStats(s *session, ttl int64) {
 		since = now - ttl*1000
 	}
 	ctx := context.Background()
-	channels, _ := h.opts.Store.Channels(ctx)
+	channels, _, _ := h.channelState(ctx)
 	visible := map[int64]bool{}
 	for _, ch := range h.visibleChannels(ctx, s, channels) {
 		if ch.Kind == "voice" {

@@ -63,6 +63,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		{"roles", "label_visibility", "TEXT NOT NULL DEFAULT ''"},
 		{"channels", "access", "TEXT NOT NULL DEFAULT ''"},
 		{"channels", "folder_id", "INTEGER REFERENCES channels(id)"},
+		{"channels", "voice_limit", "INTEGER NOT NULL DEFAULT 0 CHECK(voice_limit>=0)"},
 	}, msgExtraColumns...) {
 		has, err := s.hasColumn(ctx, c.table, c.column)
 		if err != nil {
