@@ -103,6 +103,6 @@ fn start_windows_installer(bytes: &[u8]) -> Result<(), String> {
         })?;
 
     // Leave the executable in place while NSIS is running.
-    directory.keep();
+    let _ = directory.keep();
     Ok(())
 }
