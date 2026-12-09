@@ -4485,3 +4485,14 @@ mark {
   }
   .stage-controls { gap: 8px; }
 }
+
+#members button.member { width: 100%; text-align: left; font: inherit; color: inherit; background-color: transparent; border: 0; cursor: pointer; }
+#members button.member:hover, #members button.member:focus-visible { background-color: var(--hover); }
+#channels .category.collapsible { text-transform: none; letter-spacing: normal; gap: 7px; }
+#channels .category.collapsible > .icon-btn { margin-left: auto; }
+#stLock[aria-pressed="true"] { color: var(--brand); }
+.palette-preview { margin-left: auto; width: 48px; height: 18px; border-radius: 6px; background: linear-gradient(110deg,var(--brand) 45%,var(--bg) 46%); border: 1px solid currentColor; }
+.palette-preview[data-sample="frogs"] { background: linear-gradient(110deg,#739a72 45%,#d1e6c6 46%); }
+.palette-preview[data-sample="sheep"] { background: linear-gradient(110deg,#92bad2 45%,#eef8fa 46%); }
+.palette-preview[data-sample="beer"] { background: linear-gradient(110deg,#653f25 45%,#ebaa44 46%); }
+.palette-preview[data-sample="arcade"] { background: linear-gradient(110deg,#192138 45%,#1bdaca 46%); }

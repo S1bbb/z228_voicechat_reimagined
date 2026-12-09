@@ -330,6 +330,10 @@ function onMessage(m) {
     case "voice-joined":
       if (m.joinId !== voice.joinId) return;
       S.voiceChannelId = m.channelId;
+      if (m.temporary) {
+        voice.channelId = m.channelId;
+        openStage(m.channelId);
+      }
       renderVoicePanel();
       return;
     case "backup-link": {
@@ -623,6 +627,7 @@ function onDms(list, silent) {
     }
   }
   if (!silent) {
+    renderMembers();
     renderChannels();
     updateTitle();
   }
@@ -651,6 +656,7 @@ function onNewMessage(msg, nonce, from) {
   }
   if (visible || mine) {
     markRead(msg.channelId, msg.id);
+    if (dm) renderMembers();
   } else {
     const u = S.unread.get(msg.channelId) || { count: 0, mentions: 0 };
     u.count++;
@@ -663,6 +669,7 @@ function onNewMessage(msg, nonce, from) {
       notify(msg);
     }
     S.unread.set(msg.channelId, u);
+    if (dm) renderMembers();
     renderChannels();
     updateTitle();
   }
@@ -700,6 +707,7 @@ function markRead(channelId, lastId) {
   }
   if (S.unread.has(channelId)) {
     S.unread.delete(channelId);
+    if (isDm(channelId)) renderMembers();
     renderChannels();
     updateTitle();
   }
@@ -776,19 +784,24 @@ function openStage(id) {
   renderAll();
 }
 
-async function joinVoice(id, silent = false) {
-  if (myVoiceChannel() === id && voice.active) {
+async function joinVoice(id, silent = false, temporary = null) {
+  if (!temporary && myVoiceChannel() === id && voice.active) {
     openStage(id);
     return;
   }
-  openStage(id);
+  if (!temporary) {
+    const ch = channelById(id);
+    if (ch?.voiceLockOwnerId) return toast("Вход закрыт.", "error");
+    if (ch?.voiceLimit && voiceMembers(id).length >= ch.voiceLimit) return toast("Нет свободных мест.", "error");
+    openStage(id);
+  }
   if (!rtcConstructor()) {
     send("client-diag", { text: JSON.stringify(rtcDiagnostics()) });
     toast("В этом браузере отключён WebRTC (часто это делают расширения-блокировщики или VPN-расширения). Отключите их для этого сайта или откройте чат в другом браузере.", "error");
     return;
   }
   try {
-    await voice.join(id, S.me.id);
+    await voice.join(id, S.me.id, temporary);
   } catch (e) {
     console.error("voice join", e);
     send("client-diag", { text: JSON.stringify({ error: String(e && (e.stack || e.message || e)), ...rtcDiagnostics() }) });
@@ -950,7 +963,7 @@ function categoryHead(key, label, extra = null) {
         renderChannels();
       },
       onkeydown: (e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
           e.currentTarget.click();
         }
@@ -966,30 +979,18 @@ function renderChannels() {
   const root = $("#channels");
   const focusedFolder = document.activeElement?.id;
   root.innerHTML = "";
-  const addBtn = (kind) => canCreateChannels() ? h("button.icon-btn", {
+  const addBtn = (kind) => (kind === "voice" || canCreateChannels()) ? h("button.icon-btn", {
     type: "button",
     title: kind === "text" ? "Создать текстовый канал" : "Создать голосовой канал",
     html: icon("plus", 16),
-    onclick: (e) => (e.stopPropagation(), createChannelDialog(kind)),
+    onclick: (e) => {
+      e.stopPropagation();
+      if (kind === "text") return createChannelDialog(kind);
+      popover(h("div.ctx-menu", null, menuItem("Временная комната", () => roomDialog()),
+        canCreateChannels() ? menuItem("Постоянный канал", () => createChannelDialog("voice")) : null),
+        e.currentTarget, { side: "bottom" });
+    },
   }) : null;
-
-  if ((S.dms || []).length) {
-    root.append(categoryHead("dm", "Личные сообщения"));
-    for (const d of S.dms) {
-      const u = S.unread.get(d.id);
-      const sel = S.view === "text" && S.textId === d.id;
-      if (collapsed.dm && !sel && !(u && u.count)) continue;
-      root.append(
-        h(
-          "button.channel.dm" + (sel ? ".selected" : "") + (u && u.count && !sel ? ".unread" : ""),
-          { onclick: () => selectText(d.id), oncontextmenu: (e) => userMenuByNick(e, d.peer) },
-          avatar(d.peer, 22),
-          h("span.name", null, d.peer),
-          u && u.mentions && !sel ? h("span.badge", null, u.mentions) : null
-        )
-      );
-    }
-  }
 
   for (const folder of S.folders || []) {
     const key = `folder-${folder.id}`;
@@ -1074,7 +1075,8 @@ function renderVoiceChannel(root, ch) {
       },
       h("span", { html: icon("speaker", 20) }),
       h("span.name", null, ch.name),
-      ch.access ? channelLock() : null
+      ch.voiceLimit ? h("small", null, voiceMembers(ch.id).length + "/" + ch.voiceLimit) : null,
+      ch.access || ch.voiceLockOwnerId ? channelLock() : null
     )
   );
   const members = voiceMembers(ch.id);
@@ -1202,15 +1204,25 @@ function renderMembers() {
     })));
   // как в Discord: группы по ролям (в порядке ролей), без роли — «В сети»
   const roleOf = (u) => (S.roles || []).find((r) => r.id === (S.userRoles || {})[u.nickname.toLowerCase()]);
+  const conversations = new Map((S.dms || []).map(d => [d.peer.toLowerCase(), d]));
+  const dm = u => conversations.get(u.nickname.toLowerCase());
+  const unread = u => S.unread.get(dm(u)?.id)?.count || 0;
+  const priority = (a, b) => Number(!!unread(b)) - Number(!!unread(a)) || (dm(b)?.lastId || 0) - (dm(a)?.lastId || 0);
+  const badge = u => unread(u) ? h("span.badge", { title: "Непрочитанные ЛС" }, unread(u)) : null;
+  const open = u => {
+    if (u.nickname.toLowerCase() === S.nick.toLowerCase() || u.nickname === S.bot) return;
+    setMobileDrawer("");
+    send("dm-open", { name: u.nickname });
+  };
   const section = (title, list, color) => {
     if (!list.length) return;
     root.append(h("div.category", null, h("span", null, `${title} — ${list.length}`)));
-    for (const u of list) {
+    for (const u of list.sort(priority)) {
       const ch = u.voiceChannelId ? channelById(u.voiceChannelId) : null;
       root.append(
         h(
-          "div.member",
-          { onclick: (e) => userMenu(e, u), oncontextmenu: (e) => userMenu(e, u) },
+          "button.member",
+          { onclick: () => open(u), oncontextmenu: (e) => userMenu(e, u) },
           h("span.avatar-wrap", null, avatarFor(u, 32), h("span.status-dot")),
           h(
             "span.name",
@@ -1218,6 +1230,7 @@ function renderMembers() {
             u.nickname,
             ch ? h("span.sub", null, (u.screen ? "🔴 Стримит в " : "🔊 ") + ch.name) : null
           ),
+          badge(u),
           u.admin ? h("span.crown", { html: icon("crown", 14), title: "Администратор" }) : null
         )
       );
@@ -1229,17 +1242,22 @@ function renderMembers() {
 
   // кто бывал на сервере, но сейчас не в сети
   const online = new Set(S.users.map((u) => u.nickname.toLowerCase()));
-  const off = (S.members || []).filter((m) => !online.has(m.nickname.toLowerCase()) && m.nickname !== S.bot).slice(0, 60);
+  const known = new Map((S.members || []).map(m => [m.nickname.toLowerCase(), m]));
+  for (const [key, conversation] of conversations) {
+    if (!known.has(key)) known.set(key, { nickname: conversation.peer });
+  }
+  const off = [...known.values()].filter(m => !online.has(m.nickname.toLowerCase()) && m.nickname !== S.bot)
+    .sort(priority).filter((m, i) => i < 60 || conversations.has(m.nickname.toLowerCase()));
   if (!off.length) return;
   root.append(h("div.category", null, h("span", null, `Не в сети — ${off.length}`)));
   for (const m of off) {
     const r = roleOf(m);
     root.append(
       h(
-        "div.member.offline",
-        { onclick: (e) => userMenuByNick(e, m.nickname), oncontextmenu: (e) => userMenuByNick(e, m.nickname), title: "Был(а) в сети: " + fmtFull(m.lastSeen) },
+        "button.member.offline",
+        { onclick: () => open(m), oncontextmenu: (e) => userMenuByNick(e, m.nickname), title: m.lastSeen ? fmtFull(m.lastSeen) : "Не в сети" },
         h("span.avatar-wrap", null, avatar(m.nickname, 32)),
-        h("span.name", r ? { style: { color: r.color } } : null, m.nickname, h("span.sub", null, "был(а) " + agoText(m.lastSeen)))
+        h("span.name", r ? { style: { color: r.color } } : null, m.nickname, m.lastSeen ? h("span.sub", null, "был(а) " + agoText(m.lastSeen)) : null), badge(m)
       )
     );
   }
@@ -2267,6 +2285,12 @@ function renderStage() {
   const members = voiceMembers(chId);
   renderHeader();
 
+  const lock = $("#stLock");
+  lock.disabled = !joined || !ch || Boolean(ch.voiceLockOwnerId && ch.voiceLockOwnerId !== S.me.id);
+  lock.title = ch?.voiceLockOwnerId ? "Открыть вход" : "Закрыть вход";
+  lock.setAttribute("aria-label", lock.title);
+  lock.setAttribute("aria-pressed", String(Boolean(ch?.voiceLockOwnerId)));
+  lock.onclick = () => send("voice-lock", { channelId: chId, value: !ch?.voiceLockOwnerId });
   $("#stageControls").hidden = !joined;
   $("#stageJoin").hidden = joined;
   if (!joined) {
@@ -2745,11 +2769,19 @@ function offlineText(nick) {
 }
 
 function channelMenu(e, ch, anchor = null) {
+  if (ch.temporaryOwnerId) {
+    if (ch.temporaryOwnerId !== S.me.id) return;
+    e.preventDefault();
+    popover(h("div.ctx-menu", null, menuItem("Лимит участников", () => roomDialog(ch))), anchor,
+      anchor ? { side: "bottom" } : { x: e.clientX, y: e.clientY });
+    return;
+  }
   if (!can("channels") || ch.kind === "dm") return;
   e.preventDefault();
   const menu = h(
     "div.ctx-menu",
     null,
+    ch.kind === "voice" ? menuItem("Лимит участников", () => roomDialog(ch)) : null,
     menuItem("Переименовать", () => renameChannelDialog(ch), { iconName: "edit" }),
     menuItem("Доступ к каналу", () => channelAccessDialog(ch), { iconName: "lock" }),
     can("admin") ? menuItem("Переместить в папку", () => moveChannelToFolder(ch), { iconName: "folder" }) : null,
@@ -3017,6 +3049,20 @@ function modal({ title, body, okText = "Готово", cancelText = "Отмен�
   const inp = box.querySelector("input");
   (inp || ok).focus();
   return back;
+}
+
+function roomDialog(ch = null) {
+  const name = h("input.input", { maxlength: 50, placeholder: "Комната " + S.nick });
+  const limit = h("input.input", { type: "number", min: "0", step: "1", value: String(ch?.voiceLimit || 0) });
+  modal({ title: ch ? ch.name : "Временная комната", okText: ch ? "Сохранить" : "Создать и войти",
+    body: [ch ? null : h("label.field", null, h("span", null, "Название"), name),
+      h("label.field", null, h("span", null, "Лимит участников (0 — без лимита)"), limit)].filter(Boolean),
+    onOk: () => {
+      if (!limit.reportValidity()) return false;
+      const voiceLimit = Number(limit.value);
+      if (ch) send("voice-set-limit", { channelId: ch.id, voiceLimit });
+      else joinVoice(0, false, { name: name.value.trim(), voiceLimit });
+    } });
 }
 
 function createChannelDialog(kind) {
@@ -3778,7 +3824,7 @@ function settingsLook(c) {
     );
   }
   c.append(h("h3", null, "Дизайн"));
-  for (const [id, label, hint] of DESIGNS) {
+  for (const [id, label] of DESIGNS) {
     c.append(
       h(
         "div.radio-row" + (S.settings.design === id ? ".sel" : ""),
@@ -3791,12 +3837,12 @@ function settingsLook(c) {
           },
         },
         h("span.menu-check" + (S.settings.design === id ? ".on" : "")),
-        h("div", null, h("div", null, label), h("div.muted.small", null, hint))
+        label
       )
     );
   }
   c.append(h("h3", null, "Палитра"));
-  for (const [id, label, hint] of PALETTES) {
+  for (const [id, label] of PALETTES) {
     c.append(
       h(
         "div.radio-row" + (S.settings.palette === id ? ".sel" : ""),
@@ -3809,7 +3855,7 @@ function settingsLook(c) {
           },
         },
         h("span.menu-check" + (S.settings.palette === id ? ".on" : "")),
-        h("div", null, h("div", null, label), h("div.muted.small", null, hint))
+        label, h("span.palette-preview", { dataset: { sample: id }, "aria-hidden": "true" })
       )
     );
   }
@@ -4607,8 +4653,7 @@ function settingsAccess(c) {
     h(
       "p.muted.small",
       { style: { marginTop: "8px" } },
-      "Разовая ссылка привязывается к первому, кто по ней вошёл: он переподключается сколько угодно, а другой по ней уже не зайдёт. " +
-        "Совет: делайте по ключу на каждого — тогда можно отозвать доступ одному, не трогая остальных."
+      "Отзыв закрывает вход для новых участников."
     )
   );
   settingsDesktopLink(c, info);
@@ -4630,8 +4675,7 @@ function settingsDesktopLink(c, info) {
     h(
       "p.muted.small",
       null,
-      "Для приложения ZALUPA228 для Windows (глобальные клавиши, трей). Человек вставляет эту строку при первом запуске — " +
-        "в ней адрес, отпечаток сертификата сервера и ключ, так что приложение не спутает сервер с чужим."
+      "Вставьте ссылку при первом запуске приложения."
     )
   );
   let host = location.host;

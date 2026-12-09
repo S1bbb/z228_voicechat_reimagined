@@ -146,7 +146,7 @@ export class Voice {
     }
   }
 
-  async join(channelId, myId) {
+  async join(channelId, myId, temporary = null) {
     if (this.pc) this.leave(false);
     // У каждого входа свой id: сервер помечает им offer/кандидатов, и всё, что относится
     // к прошлому входу (двойной клик, переподключение), отбрасывается с обеих сторон.
@@ -186,7 +186,8 @@ export class Voice {
       }
     };
     this.startMeters();
-    this.send("voice-join", { channelId, joinId });
+    if (temporary) this.send("voice-temp-create", { ...temporary, joinId });
+    else this.send("voice-join", { channelId, joinId });
     // Микрофон подключаем параллельно: пока браузер ждёт разрешения, голос уже работает на приём,
     // и вход не «зависает», если окошко разрешения закрыли или оно спряталось.
     this.attachMic(joinId);
