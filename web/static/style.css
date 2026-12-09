@@ -3277,22 +3277,18 @@ body.dragging-user .channel {
   to { opacity: 1; translate: 0 0; }
 }
 
-@keyframes members-unfold {
+@keyframes members-slide-in {
   from {
-    clip-path: inset(0 0 50% 0 round 16px);
-    opacity: 0.65;
-    translate: 0 -6px;
+    translate: calc(100% + 12px + env(safe-area-inset-right)) 0;
   }
   to {
-    clip-path: inset(0 round 16px);
-    opacity: 1;
     translate: 0 0;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-design="islands"] .members {
-    animation: members-unfold 200ms ease-out;
+  .members {
+    animation: members-slide-in 200ms ease-out;
   }
 }
 
