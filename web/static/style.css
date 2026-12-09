@@ -3277,13 +3277,77 @@ body.dragging-user .channel {
   to { opacity: 1; translate: 0 0; }
 }
 
+@keyframes members-unfold {
+  from {
+    clip-path: inset(0 0 50% 0 round 16px);
+    opacity: 0.65;
+    translate: 0 -6px;
+  }
+  to {
+    clip-path: inset(0 round 16px);
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   :root[data-design="islands"] .members {
-    animation: island-arrive 180ms ease-out;
+    animation: members-unfold 200ms ease-out;
   }
 }
 
 @media (min-width: 761px) and (hover: hover), (min-width: 761px) and (orientation: portrait), (min-width: 1001px) {
+  .main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .main-body {
+    display: contents;
+  }
+  .main-header {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .main-header h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat, .stage {
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+  }
+  #membersResizer {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+  .members {
+    grid-column: 3;
+    grid-row: 1 / -1;
+  }
+  .main > .search-panel {
+    grid-column: 1 / 2;
+    grid-row: 2 / 3;
+    top: 0;
+  }
+  @media (max-width: 1100px) {
+    .app.show-members .sidebar {
+      max-width: 32vw;
+    }
+    .app.show-members .members {
+      position: relative;
+      inset: auto;
+      z-index: auto;
+      box-shadow: none;
+      width: min(var(--members-w, 240px), 26vw);
+    }
+    .app.show-members .header-search input {
+      width: clamp(90px, 14vw, 160px);
+    }
+  }
+
   :root[data-design="islands"] {
     & .app {
       padding: 10px;
@@ -3293,35 +3357,18 @@ body.dragging-user .channel {
       border: 1px solid var(--border);
       border-radius: 16px;
     }
-    /* шапка + чат — одна карточка, участники — отдельная на всю высоту */
     & .main {
       margin-left: 5px;
       background: transparent;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
-      grid-template-rows: auto minmax(0, 1fr);
-    }
-    & .main-body {
-      display: contents;
     }
     & .main-header {
-      grid-column: 1;
-      grid-row: 1;
       background: var(--bg-primary);
       border: 1px solid var(--border);
       border-bottom: 0;
       border-radius: 16px 16px 0 0;
     }
-    & .main-header h2 {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
     & .chat,
     & .stage {
-      grid-column: 1;
-      grid-row: 2;
-      min-height: 0;
       border: 1px solid var(--border);
       border-top: 0;
       border-radius: 0 0 16px 16px;
@@ -3331,8 +3378,6 @@ body.dragging-user .channel {
       background: var(--bg-primary);
     }
     & #membersResizer {
-      grid-column: 2;
-      grid-row: 1 / -1;
       width: 10px;
     }
     & #membersResizer::before {
@@ -3341,24 +3386,9 @@ body.dragging-user .channel {
     & #membersResizer::after {
       left: 4px;
     }
-    & .members {
-      grid-column: 3;
-      grid-row: 1 / -1;
-    }
     @media (max-width: 1100px) {
-      & .app.show-members .sidebar {
-        max-width: 32vw;
-      }
       & .app.show-members .members {
-        position: relative;
-        inset: auto;
-        z-index: auto;
-        box-shadow: none;
-        width: min(var(--members-w, 240px), 26vw);
         margin-inline-start: 10px;
-      }
-      & .app.show-members .header-search input {
-        width: clamp(90px, 14vw, 160px);
       }
     }
     @media (prefers-reduced-motion: no-preference) {
