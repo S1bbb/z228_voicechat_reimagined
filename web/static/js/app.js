@@ -3517,10 +3517,7 @@ async function settingsVoice(c) {
       toast("Нет доступа к микрофону: " + e.message, "error");
     }
   };
-  c.append(
-    h("div", { style: { display: "flex", gap: "16px", alignItems: "center" } }, testBtn, meter, levelText),
-    h("p.muted.small", { style: { marginTop: "6px" } }, "Показывает то, что услышат другие: с шумодавом и гейтом, если они включены.")
-  );
+  c.append(h("div", { style: { display: "flex", gap: "16px", alignItems: "center" } }, testBtn, meter, levelText));
   if (!window.isSecureContext) {
     c.append(h("p.info-box", { style: { marginTop: "16px", borderLeftColor: "var(--danger)" } }, "Страница открыта по HTTP не с localhost — браузер не даст доступ к микрофону. Откройте адрес с https://."));
   }
@@ -3620,7 +3617,7 @@ async function settingsVoice(c) {
   c.append(
     toggleRow(
       "Шумодав RNNoise",
-      "Нейросеть убирает клавиатуру, вентилятор, шум улицы — заметно лучше встроенного. Нагрузка на процессор — около процента. Проверьте кнопкой «Проверить» выше.",
+      null,
       s.rnnoise,
       (v) => {
         s.rnnoise = v;
@@ -3633,7 +3630,7 @@ async function settingsVoice(c) {
       : [toggleRow("Шумоподавление браузера", "Простое встроенное шумоподавление. С RNNoise не нужно.", s.noiseSuppression, (v) => ((s.noiseSuppression = v), restart()))]),
     toggleRow(
       "Шумовой гейт",
-      "Глушит всё, что тише порога: фон, клавиатуру между фразами. Голос громче порога проходит.",
+      null,
       s.gate,
       (v) => {
         s.gate = v;
@@ -3646,15 +3643,12 @@ async function settingsVoice(c) {
       }
     ),
     ...(s.gate ? [gateControls()] : []),
-    toggleRow("Эхоподавление", "Нужно, если вы без наушников.", s.echoCancellation, (v) => ((s.echoCancellation = v), restart())),
+    toggleRow("Эхоподавление", null, s.echoCancellation, (v) => ((s.echoCancellation = v), restart())),
     toggleRow("Автоматическая регулировка усиления", null, s.autoGainControl, (v) => ((s.autoGainControl = v), restart()))
   );
 
   // ---- фильтр голоса ----
-  c.append(
-    h("h3", null, "Фильтр голоса"),
-    h("p.muted.small", { style: { marginTop: "-4px" } }, "Меняет голос для всех в звонке. Считается на вашем компьютере, на сервер не влияет. «Бурундук» и «Демон» запаздывают примерно на 20 мс.")
-  );
+  c.append(h("h3", null, "Фильтр голоса"));
   const fxGrid = h("div.fx-grid");
   const drawFx = () => {
     fxGrid.innerHTML = "";
@@ -3707,8 +3701,7 @@ async function settingsVoice(c) {
     h(
       "div",
       { style: { display: "flex", gap: "12px", alignItems: "center", marginTop: "10px", flexWrap: "wrap" } },
-      prevBtn,
-      h("span.muted.small", null, "Лучше в наушниках — иначе микрофон поймает сам себя.")
+      prevBtn
     )
   );
 
@@ -3783,8 +3776,7 @@ function settingsProfile(c) {
       )
     ),
     status,
-    input,
-    h("p.muted.small", { style: { marginTop: "16px" } }, "Картинка обрежется до квадрата 256×256. GIF до 3 МБ остаётся анимированным. Сменить ник: «Выйти» и войти под новым.")
+    input
   );
 }
 
@@ -3905,7 +3897,6 @@ function settingsNotify(c) {
 
 function settingsKeys(c) {
   c.append(h("h2", null, "Горячие клавиши"));
-  if (isDesktop) c.append(h("p.muted", null, "Это клавиши окна чата. Глобальные клавиши, которые работают поверх игр, — в разделе «Приложение»."));
   const rows = [
     ["Ctrl + Shift + M", "Выключить / включить микрофон"],
     ["Ctrl + Shift + D", "Выключить / включить звук"],
@@ -3934,15 +3925,7 @@ function settingsApp(c) {
       .then(refreshDesktopInfo)
       .catch((e) => toast("Не удалось сохранить: " + e, "error"));
 
-  c.append(
-    h("h3", null, "Глобальные клавиши"),
-    h(
-      "p.muted.small",
-      null,
-      "Работают поверх игр и когда окно свёрнуто в трей. Нажатие не перехватывается — клавиша доходит и до игры. " +
-        "Можно назначить клавишу, сочетание с Ctrl / Shift / Alt или боковую кнопку мыши (Mouse4, Mouse5)."
-    )
-  );
+  c.append(h("h3", null, "Глобальные клавиши"));
   const actions = [
     ["ptt", "Рация", "Микрофон открыт, пока клавиша зажата"],
     ["mute", "Мьют", "Выключить / включить микрофон"],
@@ -4004,7 +3987,7 @@ function settingsApp(c) {
   c.append(
     h("label.field", { style: { marginTop: "16px" } }, relLabel, rel),
     h("p.muted.small", null, "Микрофон закрывается чуть позже, чем вы отпустили клавишу, — чтобы не обрезался конец слова."),
-    toggleRow("Звук рации", "Тихий щелчок при нажатии и отпускании клавиши рации.", info.pttSound, (v) => setOptions({ pttSound: v })),
+    toggleRow("Звук рации", null, info.pttSound, (v) => setOptions({ pttSound: v })),
     h(
       "div.info-box",
       { style: { marginTop: "16px", borderLeftColor: "var(--warning)" } },
@@ -4068,14 +4051,14 @@ function adminTabs() {
     tabs.push([
       "adm-people",
       "Участники и баны",
-      "Кто сейчас в сети и кто забанен.",
+      "",
       (c) => {
         settingsOnline(c);
         if (can("kick")) settingsBans(c);
       },
     ]);
   if (can("admin")) tabs.push(["adm-roles", "Роли и права", "Цвет роли, её место в списке участников и что она разрешает.", settingsRoles]);
-  if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "Пароли защищают ники и доступ по ролям.", settingsAccounts]);
+  if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "", settingsAccounts]);
   if (!can("admin") && can("create_labels")) tabs.push(["adm-labels", "Метки", "Создание цветных меток для папок.", settingsRoleCreate]);
   if (can("channels") || can("create_folders")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
   if (can("admin")) tabs.push(["adm-ai", "ИИ", "", settingsAI]);
@@ -4238,14 +4221,6 @@ function settingsAI(c) {
     send("ai-settings");
   }
   const st = S.aiSettings || { configured: false, enabled: true };
-  c.append(
-    h(
-      "p.muted.small",
-      null,
-      "Бот AI отвечает в чате и в личке на «@ai вопрос» или «/ai вопрос»: коротко, быстро, по делу и с подколом. " +
-        "Звать его могут только люди с ролью, где включено «Звать ИИ» (и админы). Ответы платные — по вашему ключу DeepSeek."
-    )
-  );
   const key = h("input.input", { type: "password", placeholder: st.configured ? "Ключ сохранён — вставьте новый, чтобы заменить" : "Ключ API DeepSeek (sk-…)", autocomplete: "off" });
   let enabled = st.enabled;
   c.append(
@@ -4292,13 +4267,6 @@ function settingsAI(c) {
   drawPresets();
   c.append(
     h("h3", { style: { marginTop: "28px" } }, "Картинки"),
-    h(
-      "p.muted.small",
-      null,
-      "DeepSeek не видит картинки. Чтобы «@ai что на скрине» работало, подключите модель со зрением — любую с OpenAI-совместимым API. " +
-        "Картинку бот берёт из самого сообщения, из сообщения, на которое ответили, или из свежего сообщения выше. " +
-        (vis.configured ? "Сейчас подключено: " + vis.model + "." : "Сейчас не подключено — бот честно скажет, что не видит.")
-    ),
     presetRow,
     h("div", { style: { display: "flex", gap: "8px", maxWidth: "560px", marginTop: "8px" } }, vUrl, vModel),
     h(
@@ -4317,15 +4285,7 @@ function settingsAI(c) {
     send("ai-memory");
   }
   const mem = S.aiMemory || [];
-  c.append(
-    h("h3", { style: { marginTop: "28px" } }, "Память"),
-    h(
-      "p.muted.small",
-      null,
-      "Бот запоминает про людей, только когда его прямо просят: «@ai запомни, что Вася вечно умирает первым». " +
-        "«@ai забудь всё про Васю» — стирает. До 8 заметок на человека, старые вытесняются."
-    )
-  );
+  c.append(h("h3", { style: { marginTop: "28px" } }, "Память"));
   if (!mem.length) {
     c.append(h("p.muted", null, "Пока ничего не помнит."));
     return;
@@ -4438,8 +4398,7 @@ function labelVisibilityDialog(role) {
 }
 
 function settingsRoles(c) {
-  c.append(h("p.muted.small", null, "Для доступа по роли участнику нужен пароль аккаунта. Его можно задать в разделе «Аккаунты»."));
-  c.append(toggleRow("Создание каналов по правам", "Постоянные каналы смогут создавать администраторы и участники с правами на каналы.", S.channelCreateRestricted,
+  c.append(toggleRow("Создание каналов по правам", null, S.channelCreateRestricted,
     (value) => send("channel-create-policy", { value })));
   const list = h("div.admin-list");
   for (const r of S.roles || []) {
@@ -4474,7 +4433,6 @@ function settingsRoles(c) {
   }
   if ((S.roles || []).length) c.append(list);
   settingsRoleCreate(c);
-  c.append(h("p.muted.small", { style: { marginTop: "8px" } }, "Чтобы назначить роль, нажмите на человека в списке участников и выберите «Роль»."));
 }
 
 function settingsRoleCreate(c) {
@@ -4652,12 +4610,7 @@ function settingsAccess(c) {
     if (e.key === "Enter") create();
   };
   c.append(
-    h("div", { style: { display: "flex", gap: "8px", marginTop: "12px", maxWidth: "760px", flexWrap: "wrap" } }, label, kindSel, ttlSel, h("button.btn.btn-primary", { onclick: create }, "Создать ключ")),
-    h(
-      "p.muted.small",
-      { style: { marginTop: "8px" } },
-      "Отзыв закрывает вход для новых участников."
-    )
+    h("div", { style: { display: "flex", gap: "8px", marginTop: "12px", maxWidth: "760px", flexWrap: "wrap" } }, label, kindSel, ttlSel, h("button.btn.btn-primary", { onclick: create }, "Создать ключ"))
   );
   settingsDesktopLink(c, info);
 }
@@ -4674,13 +4627,6 @@ function settingsDesktopLink(c, info) {
     c.append(h("p.muted", null, "Загрузка…"));
     return;
   }
-  c.append(
-    h(
-      "p.muted.small",
-      null,
-      "Вставьте ссылку при первом запуске приложения."
-    )
-  );
   let host = location.host;
   if (location.protocol !== "https:") {
     if (!di.httpsPort) {
