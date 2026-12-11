@@ -125,6 +125,7 @@ type inMsg struct {
 	ClientID        string                   `json:"clientId"`
 	Password        string                   `json:"password"`
 	AccountPassword string                   `json:"accountPassword"`
+	RegisterAccount bool                     `json:"registerAccount"`
 	AccountToken    string                   `json:"accountToken"`
 	AdminToken      string                   `json:"adminToken"`
 	ChannelID       int64                    `json:"channelId"`
@@ -366,9 +367,24 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		s.send("hello-rejected", map[string]any{"reason": "client", "message": "Некорректный clientId."})
 		return false
 	}
-	h.accountMu.RLock()
-	defer h.accountMu.RUnlock()
-	nick, token, verified, message := h.accountLogin(ctx, s, m)
+	var nick, token, message, newHash string
+	var verified bool
+	if m.RegisterAccount {
+		var ok bool
+		nick, ok = normalizeNick(m.Nickname)
+		if !ok {
+			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Ник должен содержать от 1 до 32 символов."})
+			return false
+		}
+		h.accountMu.Lock()
+		defer h.accountMu.Unlock()
+		newHash, message = h.registrationPassword(ctx, s, nick, m.AccountPassword)
+		verified = newHash != ""
+	} else {
+		h.accountMu.RLock()
+		defer h.accountMu.RUnlock()
+		nick, token, verified, message = h.accountLogin(ctx, s, m)
+	}
 	if message != "" {
 		s.send("hello-rejected", map[string]any{"reason": "account", "message": message})
 		return false
@@ -411,7 +427,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		inviteCode = code
 		keyAccepted = true
 	}
-	if verified && token == "" {
+	if verified && token == "" && newHash == "" {
 		token = randomHex(32)
 		if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
 			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
@@ -423,7 +439,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	h.mu.Lock()
 	var replaced []*session
 	for _, current := range h.sessionsForNickLocked(nick) {
-		if token == "" && (current.accountVerified || current.clientID != clientID) {
+		if m.RegisterAccount || (token == "" && (current.accountVerified || current.clientID != clientID)) {
 			h.mu.Unlock()
 			s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
 			return false
@@ -432,7 +448,15 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 			replaced = append(replaced, current)
 		}
 	}
-	if inviteCode != "" || (verified && (admitted || keyAccepted)) {
+	if newHash != "" {
+		token = randomHex(32)
+		if err := h.opts.Store.CreatePasswordAccount(ctx, nick, newHash, token, time.Now().Add(accountSessionTTL), admitted || keyAccepted); err != nil {
+			h.mu.Unlock()
+			log.Printf("create account: %v", err)
+			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось создать аккаунт."})
+			return false
+		}
+	} else if inviteCode != "" || (verified && (admitted || keyAccepted)) {
 		if err := h.opts.Store.GrantInviteAccess(ctx, clientID, nick, verified); err != nil {
 			h.mu.Unlock()
 			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось сохранить доступ к серверу."})
@@ -834,6 +858,8 @@ func (h *Hub) handle(s *session, m *inMsg) {
 
 	case "dm-open":
 		h.openDM(s, m)
+	case "voice-invite":
+		h.inviteToVoice(s, m)
 
 	case "pin", "pins", "poll-create", "poll-vote", "search":
 		h.handleMsgExtra(s, m)

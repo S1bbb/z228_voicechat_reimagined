@@ -34,6 +34,35 @@ func verifyAccountPassword(password, stored string) bool {
 	return ok && err == nil && len(data) == 48 && subtle.ConstantTimeCompare(passwordDigest(password, data[:16]), data[16:]) == 1
 }
 
+func (h *Hub) registrationPassword(ctx context.Context, s *session, nick, password string) (string, string) {
+	st := h.opts.Store
+	_, accountErr := st.Account(ctx, nick)
+	_, known, memberErr := st.MemberNick(ctx, nick)
+	roleID, _, roleErr := st.ChannelRole(ctx, nick)
+	if (accountErr != nil && !errors.Is(accountErr, store.ErrNotFound)) || memberErr != nil || roleErr != nil {
+		return "", "Не удалось проверить доступность ника."
+	}
+	if accountErr == nil || known || roleID != 0 {
+		return "", "Этот ник уже используется. Войдите под ним или выберите другой."
+	}
+	if password == "" {
+		return "", ""
+	}
+	if !validAccountPassword(password) {
+		return "", "Пароль должен содержать от 10 символов, не более 256 байт."
+	}
+	if h.guard.blocked(s.ip) {
+		return "", "Слишком много попыток входа. Попробуйте через 15 минут."
+	}
+	select {
+	case h.passwordSlots <- struct{}{}:
+		defer func() { <-h.passwordSlots }()
+		return hashAccountPassword(password), ""
+	default:
+		return "", "Сервер занят проверкой паролей. Попробуйте ещё раз."
+	}
+}
+
 // A legacy nickname can still sign in, but only a verified account activates its role.
 func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, token string, verified bool, message string) {
 	nick, ok := normalizeNick(m.Nickname)

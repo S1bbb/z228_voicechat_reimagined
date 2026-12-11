@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 
@@ -94,4 +95,58 @@ func (h *Hub) openDM(s *session, m *inMsg) {
 	h.sendDMs(strings.ToLower(s.nickname))
 	h.sendDMs(strings.ToLower(real))
 	s.send("dm-opened", map[string]any{"id": id})
+}
+
+func (h *Hub) inviteToVoice(s *session, m *inMsg) {
+	if !s.allow(3) {
+		s.sendError("Подождите немного перед отправкой следующего приглашения.")
+		return
+	}
+	ctx := context.Background()
+	peer, ok := normalizeNick(m.Name)
+	if !ok || strings.EqualFold(peer, s.nickname) {
+		s.sendError("Этому участнику нельзя отправить приглашение.")
+		return
+	}
+	st := h.opts.Store
+	peer, known, err := st.MemberNick(ctx, peer)
+	if err != nil || !known {
+		s.sendError("Участник не найден.")
+		return
+	}
+	h.voiceMu.Lock()
+	h.mu.Lock()
+	roomID := s.voiceChannel
+	h.mu.Unlock()
+	room, roomErr := h.voiceChannelLocked(ctx, roomID)
+	senderCanSee := roomErr == nil && h.canSee(ctx, s, room)
+	h.voiceMu.Unlock()
+	if !senderCanSee {
+		s.sendError("Сначала подключитесь к голосовому каналу.")
+		return
+	}
+	_, accountErr := st.Account(ctx, peer)
+	if accountErr != nil && !errors.Is(accountErr, store.ErrNotFound) {
+		s.sendError("Не удалось проверить доступ участника.")
+		return
+	}
+	if !h.canSeeAs(ctx, peer, false, accountErr == nil, room) {
+		s.sendError("Участнику нужен доступ к вашему голосовому каналу.")
+		return
+	}
+	dm, err := st.OpenDM(ctx, s.nickname, peer)
+	if err != nil {
+		s.sendError("Не удалось открыть личные сообщения.")
+		return
+	}
+	msg, err := st.CreateVoiceInvite(ctx, dm, room.ID, s.nickname)
+	if err != nil {
+		log.Printf("voice-invite: %v", err)
+		s.sendError("Не удалось отправить приглашение.")
+		return
+	}
+	h.sendDMs(strings.ToLower(s.nickname))
+	h.sendDMs(strings.ToLower(peer))
+	s.send("voice-invite-sent", map[string]any{"id": dm})
+	h.broadcastIn(dm, "message", map[string]any{"message": msg, "from": s.id}, nil)
 }

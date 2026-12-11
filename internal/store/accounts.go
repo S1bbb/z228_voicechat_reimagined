@@ -71,6 +71,28 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (s *Store) CreatePasswordAccount(ctx context.Context, nick, password, token string, expires time.Time, admitted bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	key := strings.ToLower(nick)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO accounts(nick_key,nick,password) VALUES(?,?,?)`, key, nick, password); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO account_sessions(token_hash,nick_key,expires_at) VALUES(?,?,?)`,
+		tokenHash(token), key, expires.UnixMilli()); err != nil {
+		return err
+	}
+	if admitted {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO account_access(nick_key) VALUES(?)`, key); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) AddAccountSession(ctx context.Context, nick, token string, expires time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM account_sessions WHERE expires_at<=?`, nowMs()); err != nil {
 		return err

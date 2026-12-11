@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
 
 const savedSettings = lsGet("z228.settings", {}) || {};
 const S = {
+  registering: false,
   settings: { ...DEFAULT_SETTINGS, ...savedSettings, design: document.documentElement.dataset.design || DEFAULT_SETTINGS.design },
   accountToken: lsGet("z228.accountToken", ""),
   clientId: lsGet("z228.clientId", "") || randomId(16),
@@ -202,7 +203,7 @@ function connect() {
   ws.onopen = () => {
     ws.send(JSON.stringify({
       type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken,
-      accountPassword: $("#loginAccountPassword").value, accountToken: S.accountToken,
+      accountPassword: $("#loginAccountPassword").value, accountToken: S.accountToken, registerAccount: S.registering,
     }));
   };
   ws.onmessage = (e) => {
@@ -431,6 +432,10 @@ function onMessage(m) {
     case "dm-opened":
       selectText(m.id);
       return;
+    case "voice-invite-sent":
+      selectText(m.id);
+      toast("Приглашение отправлено.");
+      return;
     case "member": {
       const i = S.members.findIndex((x) => x.nickname.toLowerCase() === m.member.nickname.toLowerCase());
       if (i >= 0) S.members[i] = m.member;
@@ -480,6 +485,7 @@ function onMessage(m) {
 }
 
 function onReady(m) {
+  S.registering = false;
   S.accountToken = m.accountToken || "";
   lsSet("z228.accountToken", S.accountToken);
   $("#loginAccountPassword").value = "";
@@ -534,6 +540,7 @@ function onReady(m) {
 }
 
 function onPresence(users) {
+  const previousRoom = myVoiceChannel();
   S.users = users;
   for (const u of users) {
     if (u.quality) S.quality[u.id] = u.quality;
@@ -548,6 +555,7 @@ function onPresence(users) {
     renderUserPanel();
   }
   const mine = myVoiceChannel();
+  if (mine !== previousRoom) renderHeader();
   const prevOf = S.prevVoiceOf;
   S.prevVoiceOf = new Map(users.map((u) => [u.id, u.voiceChannelId || 0]));
   queueMicrotask(updateVideoSubscriptions);
@@ -1130,6 +1138,10 @@ function avatarFor(u, size) {
 }
 
 function renderHeader() {
+  const active = channelById(S.textId);
+  const invite = $("#voiceInviteBtn");
+  invite.hidden = S.view !== "text" || active?.kind !== "dm" || !myVoiceChannel();
+  invite.onclick = invite.hidden ? null : () => send("voice-invite", { name: active.peer });
   if (S.view === "voice") {
     const ch = channelById(S.stageVoiceId);
     $("#headerIcon").innerHTML = icon("speaker", 22);
@@ -1375,12 +1387,13 @@ function messageEl(m, prev) {
 
   if (S.editingId === m.id) {
     el.append(editorEl(m));
-  } else if (m.text) {
+  } else if (m.text && !m.voiceInvite) {
     const t = h("div.msg-text" + (isEmojiOnly(m.text) ? ".jumbo" : ""), { html: renderMarkdown(m.text, { nicknames: knownNicks(), me: S.me.nickname }) });
     if (m.editedAt) t.append(h("span.msg-edited", { title: fmtFull(m.editedAt) }, "(изменено)"));
     el.append(t);
   }
 
+  if (m.voiceInvite) el.append(voiceInviteCard(m.voiceInvite));
   if (m.poll) el.append(pollEl(m));
   if (m.attachments && m.attachments.length) el.append(attachmentsEl(m.attachments));
   if (m.embeds && m.embeds.length && S.editingId !== m.id) el.append(embedsEl(m.embeds));
@@ -1412,7 +1425,7 @@ function messageEl(m, prev) {
       h("button.icon-btn", { title: "Добавить реакцию", html: icon("smile", 20), onclick: (e) => emojiPicker(e.currentTarget, (emoji) => send("react", { id: m.id, emoji }), el) }),
       h("button.icon-btn", { title: "Ответить", html: icon("reply", 20), onclick: () => setReply(m) })
     );
-    if (mine && !m.poll) actions.append(h("button.icon-btn", { title: "Изменить", html: icon("edit", 20), onclick: () => startEdit(m.id) }));
+    if (mine && !m.poll && !m.voiceInvite) actions.append(h("button.icon-btn", { title: "Изменить", html: icon("edit", 20), onclick: () => startEdit(m.id) }));
     if (mine || (can("messages") && !isDm(m.channelId))) actions.append(h("button.icon-btn.danger", { title: "Удалить", html: icon("trash", 20), onclick: (e) => confirmDelete(m, e.shiftKey) }));
     el.append(actions);
     el.append(h("button.icon-btn.only-mobile.msg-more", {
@@ -1720,6 +1733,18 @@ function channelRoleTags(ch) {
   return roles.length ? h("span.channel-role-tags", null, roles.map(roleTag)) : null;
 }
 
+function voiceInviteCard(id) {
+  const room = channelById(id);
+  return h("div.voice-invite-card", null,
+    h("span.voice-invite-icon", { html: icon("speaker", 22), "aria-hidden": "true" }),
+    h("div.voice-invite-info", null,
+      h("strong", null, "Приглашение в голос"),
+      h("span.muted", null, room?.name || "Канал недоступен")
+    ),
+    room ? h("button.btn.btn-primary.btn-sm", { type: "button", onclick: () => joinVoice(id) }, "Подключиться") : null
+  );
+}
+
 function attachmentURL(a, download = false) {
   if (!/^\/uploads\/[a-f0-9]{24}(?:\.[a-z0-9]{1,8})?$/.test(a.url)) return a.url;
   const params = new URLSearchParams();
@@ -1729,6 +1754,54 @@ function attachmentURL(a, download = false) {
     params.set("name", a.name);
   }
   return params.size ? `${a.url}?${params}` : a.url;
+}
+
+function attachmentVideo(a) {
+  const duration = h("span.file-preview-duration", { hidden: true });
+  const video = h("video.file-preview-video", { src: attachmentURL(a), preload: "metadata", playsinline: true, "aria-hidden": "true" });
+  video.muted = true;
+  video.onloadedmetadata = () => {
+    if (!Number.isFinite(video.duration)) return;
+    const seconds = Math.floor(video.duration);
+    duration.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    duration.hidden = false;
+    if (!video.controls) video.currentTime = Math.min(video.duration / 2, 0.15);
+  };
+  const cover = h("button.file-preview-cover", {
+    type: "button", "aria-label": `Воспроизвести ${a.name}`,
+    onclick: () => {
+      video.controls = true;
+      video.muted = false;
+      video.removeAttribute("aria-hidden");
+      if (video.readyState) video.currentTime = 0;
+      cover.replaceWith(video);
+      video.play().catch(() => {});
+    },
+  }, video, h("span.file-preview-play", { html: icon("play", 48), "aria-hidden": "true" }), duration);
+  return h("div.file-preview", null, cover,
+    h("div.file-preview-meta", null,
+      h("span", null, a.name),
+      h("a.icon-btn", { href: attachmentURL(a, true), html: icon("download", 20), title: "Скачать", "aria-label": `Скачать ${a.name}` })
+    )
+  );
+}
+
+async function previewTextFile(a) {
+  const limit = 16 * 1024;
+  const content = h("pre.attachment-text-preview", { role: "status", tabindex: 0 }, "Загрузка…");
+  modal({ title: a.name, body: [content, h("a.btn", { href: attachmentURL(a, true) }, "Скачать файл")], okText: "Закрыть", cancelText: null });
+  try {
+    const response = await fetch(attachmentURL(a), { headers: { Range: `bytes=0-${limit - 1}` } });
+    const length = response.headers.get("Content-Length");
+    if (!response.ok || !response.headers.get("Content-Type")?.startsWith("text/plain") ||
+        (!length && response.status !== 206) || Number(length) > limit) {
+      await response.body?.cancel();
+      throw new Error();
+    }
+    content.textContent = (await response.text()) + (a.size > limit ? "\n…" : "");
+  } catch {
+    content.textContent = "Предпросмотр недоступен.";
+  }
 }
 
 function attachmentsEl(list) {
@@ -1744,7 +1817,7 @@ function attachmentsEl(list) {
       img.onload = () => isAtBottom(200) && scrollToBottom();
       box.append(img);
     } else if (mime.startsWith("video/")) {
-      box.append(h("video.att-video", { src: url, controls: true, preload: "metadata", style: a.width ? ratio : null }));
+      box.append(attachmentVideo(a));
     } else if (mime.startsWith("audio/")) {
       box.append(h("div.att-file", null, h("span", { html: icon("file", 28) }), h("div", { style: { flex: 1, minWidth: 0 } }, h("div.att-name", null, a.name), h("audio.att-audio", { src: url, controls: true, preload: "none" }))));
     } else {
@@ -1754,7 +1827,8 @@ function attachmentsEl(list) {
           null,
           h("span", { html: icon("file", 28) }),
           h("div", { style: { flex: 1, minWidth: 0 } }, h("a.att-name", { href: attachmentURL(a, true), style: { display: "block" } }, a.name), h("div.att-size", null, fmtSize(a.size || 0))),
-          h("a.icon-btn", { href: attachmentURL(a, true), html: icon("download", 20), title: "Скачать" })
+          mime.startsWith("text/plain") ? h("button.btn.btn-sm", { type: "button", onclick: () => previewTextFile(a) }, "Открыть") : null,
+          h("a.icon-btn", { href: attachmentURL(a, true), html: icon("download", 20), title: "Скачать", "aria-label": `Скачать ${a.name}` })
         )
       );
     }
@@ -2694,6 +2768,9 @@ function userMenu(e, u) {
   }
   if (!isMe && u.nickname !== S.bot) {
     menu.append(menuItem("Написать сообщение", () => (closeLayer(), send("dm-open", { name: u.nickname })), { iconName: "reply" }));
+    if (myVoiceChannel() && !inMyVoice) {
+      menu.append(menuItem("Пригласить в голосовой канал", () => (closeLayer(), send("voice-invite", { name: u.nickname })), { iconName: "speaker" }));
+    }
   }
   if (!isMe) {
     menu.append(
@@ -2811,7 +2888,7 @@ function messageMenu(e, m, anchor = null) {
   const menu = h("div.ctx-menu", null, quick);
   menu.append(menuItem("Ответить", () => setReply(m), { iconName: "reply" }));
   if (m.text) menu.append(menuItem("Копировать текст", () => navigator.clipboard?.writeText(m.text), { iconName: "file" }));
-  if (mine && !m.poll) menu.append(menuItem("Изменить", () => startEdit(m.id), { iconName: "edit" }));
+  if (mine && !m.poll && !m.voiceInvite) menu.append(menuItem("Изменить", () => startEdit(m.id), { iconName: "edit" }));
   menu.append(menuItem(m.pinned ? "Открепить" : "Закрепить", () => send("pin", { id: m.id, value: !m.pinned }), { iconName: "pin" }));
   if (mine || (can("messages") && !isDm(m.channelId))) menu.append(h("div.menu-sep"), menuItem("Удалить сообщение", () => confirmDelete(m, e.shiftKey), { danger: true, iconName: "trash" }));
   popover(menu, anchor, anchor ? { side: "top" } : { x: e.clientX, y: e.clientY });
@@ -5006,13 +5083,34 @@ $("#loginKeyToggle").onclick = () => {
   $("#loginPassword").focus();
 };
 
+function renderLoginMode() {
+  const password = $("#loginAccountPassword");
+  password.autocomplete = S.registering ? "new-password" : "current-password";
+  password.placeholder = S.registering ? "Необязательно, от 10 символов" : "Если задан";
+  $("#loginTitle").textContent = S.registering ? "Регистрация" : S.nick ? "С возвращением!" : "Добро пожаловать!";
+  $("#loginSubtitle").textContent = S.registering
+    ? "Выберите свободный ник. Пароль защитит ник и позволит входить с других устройств."
+    : "Введите ник и пароль аккаунта, если он задан.";
+  $("#loginBtn").textContent = S.registering ? "Создать аккаунт" : "Войти";
+  $("#loginMode").textContent = S.registering ? "Уже есть аккаунт? Войти" : "Зарегистрироваться";
+}
+
+$("#loginMode").onclick = () => {
+  disconnect();
+  S.registering = !S.registering;
+  $("#loginAccountPassword").value = "";
+  $("#loginError").hidden = true;
+  $("#loginBtn").disabled = false;
+  renderLoginMode();
+  $("#loginNick").focus();
+};
+
 function showLogin(error, needPassword, needAccountPassword) {
   $("#app").hidden = true;
   $("#login").hidden = false;
   banner(null);
   $("#loginNick").value = S.nick || "";
-  $("#loginTitle").textContent = S.nick ? "С возвращением!" : "Добро пожаловать!";
-  $("#loginSubtitle").textContent = "Введите ник и пароль аккаунта, если он задан.";
+  renderLoginMode();
   showLoginKey(needPassword || !!S.password);
   $("#loginPassword").value = S.password || "";
   const err = $("#loginError");

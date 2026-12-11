@@ -59,6 +59,7 @@ type Message struct {
 	Pinned      *Pin                `json:"pinned,omitempty"`
 	Embeds      []Embed             `json:"embeds,omitempty"`
 	Poll        *Poll               `json:"poll,omitempty"`
+	VoiceInvite int64               `json:"voiceInvite,omitempty"`
 }
 
 type Store struct {
@@ -540,7 +541,7 @@ func (s *Store) MoveChannel(ctx context.Context, id int64, dir int) error {
 
 const msgSelect = `
 SELECT m.id, m.channel_id, m.author, m.text, m.attachments, m.created_at, m.edited_at,
-       r.id, r.author, r.text, m.pinned_at, m.pinned_by, m.embeds, m.poll
+       r.id, r.author, r.text, m.pinned_at, m.pinned_by, m.embeds, m.poll, m.voice_invite
 FROM messages m
 LEFT JOIN messages r ON r.id = m.reply_to AND r.channel_id = m.channel_id
 `
@@ -554,7 +555,7 @@ func scanMessage(sc interface{ Scan(...any) error }) (Message, error) {
 	var pinnedAt sql.NullInt64
 	var pinnedBy, embeds, poll string
 	if err := sc.Scan(&m.ID, &m.ChannelID, &m.Author, &m.Text, &att, &m.CreatedAt, &edited, &rID, &rAuthor, &rText,
-		&pinnedAt, &pinnedBy, &embeds, &poll); err != nil {
+		&pinnedAt, &pinnedBy, &embeds, &poll, &m.VoiceInvite); err != nil {
 		return m, err
 	}
 	if pinnedAt.Valid {
@@ -686,13 +687,26 @@ func (s *Store) CreateMessage(ctx context.Context, channelID int64, author, text
 	return s.Message(ctx, id)
 }
 
+func (s *Store) CreateVoiceInvite(ctx context.Context, dm, room int64, author string) (Message, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO messages(channel_id,author,text,voice_invite,created_at) VALUES(?,?,?,?,?)`,
+		dm, author, "Приглашение в голосовой канал", room, nowMs())
+	if err != nil {
+		return Message{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Message{}, err
+	}
+	return s.Message(ctx, id)
+}
+
 // EditMessage меняет текст; править может только автор.
 func (s *Store) EditMessage(ctx context.Context, id int64, author, text string) (Message, error) {
 	m, err := s.Message(ctx, id)
 	if err != nil {
 		return m, err
 	}
-	if m.Author != author {
+	if m.Author != author || m.VoiceInvite != 0 {
 		return m, ErrForbidden
 	}
 	if strings.TrimSpace(text) == "" && len(m.Attachments) == 0 {
