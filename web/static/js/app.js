@@ -401,6 +401,13 @@ function onMessage(m) {
       toast(`Пароль обновлён · ${m.name}`, "ok");
       if (settingsSection === "adm-accounts") renderSettings();
       return;
+    case "account-password-created":
+      S.accountToken = m.accountToken;
+      lsSet("z228.accountToken", S.accountToken);
+      S.canSetAccountPassword = false;
+      if (settingsSection === "profile") renderSettings();
+      toast("Пароль сохранён. Теперь можно входить по нику и паролю.", "ok");
+      return;
     case "roles":
       S.roles = m.roles || [];
       S.userRoles = m.userRoles || {};
@@ -486,6 +493,7 @@ function onMessage(m) {
 
 function onReady(m) {
   S.registering = false;
+  S.canSetAccountPassword = !!m.canSetAccountPassword;
   S.accountToken = m.accountToken || "";
   lsSet("z228.accountToken", S.accountToken);
   $("#loginAccountPassword").value = "";
@@ -3855,6 +3863,19 @@ function settingsProfile(c) {
     status,
     input
   );
+  if (S.canSetAccountPassword) {
+    const password = h("input", { type: "password", required: true, minlength: 10, maxlength: 256, autocomplete: "new-password" });
+    c.append(
+      h("h3", null, "Пароль аккаунта"),
+      h("p.muted", null, "После установки пароля можно входить с других устройств по нику и паролю."),
+      h("form.feature-account-form", { onsubmit: (event) => {
+        event.preventDefault();
+        if (send("account-password-create", { accountPassword: password.value })) password.value = "";
+      } },
+      h("label.field", null, h("span", null, "Пароль от 10 символов"), password),
+      h("button.btn.btn-primary", { type: "submit" }, "Задать пароль"))
+    );
+  }
 }
 
 /** Квадратная обрезка до 256px; анимированные GIF небольшого размера оставляем как есть. */

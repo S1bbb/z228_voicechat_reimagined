@@ -62,7 +62,7 @@ func TestRevokingLastInviteKeepsAccountAccess(t *testing.T) {
 	if got, err := s.UseInvite(ctx, "once", "client-a", "Вася", true); err != nil || got != InviteOK {
 		t.Fatalf("admit account: %v, %v", got, err)
 	}
-	if err := s.GrantInviteAccess(ctx, "client-a", "Вася", true); err != nil {
+	if err := s.GrantInviteAccess(ctx, "client-a", "Вася", "once", true, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteInvite(ctx, "once"); err != nil {

@@ -52,6 +52,21 @@ func (s *Store) migrate(ctx context.Context) error {
 		WHERE m.last_seen>=i.first_at AND i.client_id NOT LIKE 'account:%' AND i.client_id NOT LIKE 'device:%'`); err != nil {
 		return err
 	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO member_admissions(nick_key,client_id,invite_code)
+		SELECT d.nick_key, d.client_id, COALESCE((
+			SELECT i.code FROM invite_clients i JOIN members m ON m.nick_key=d.nick_key
+			WHERE i.client_id IN (d.client_id, 'device:'||d.client_id) AND i.nick=m.nick COLLATE NOCASE
+			ORDER BY i.first_at, i.code LIMIT 1
+		), '') FROM device_access d
+		WHERE NOT EXISTS (SELECT 1 FROM device_access other WHERE other.nick_key=d.nick_key AND other.client_id<>d.client_id)`); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO member_admissions(nick_key,client_id,invite_code)
+		SELECT a.nick_key, '', i.code FROM account_access a
+		JOIN invite_clients i ON i.client_id='account:'||a.nick_key
+		ORDER BY i.first_at, i.code`); err != nil {
+		return err
+	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO settings(key,value)
 		SELECT 'invite_required','1' WHERE EXISTS(SELECT 1 FROM invites)`); err != nil {
 		return err
@@ -155,8 +170,9 @@ func (s *Store) UseInvite(ctx context.Context, code, clientID, nick string, veri
 		key = "account:" + strings.ToLower(nick)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM invite_clients
-		WHERE code=? AND (client_id=? OR (nick=? AND (? OR client_id=?)))`,
-		code, key, nick, verified, clientID).Scan(&known); err != nil {
+		WHERE code=? AND ((client_id=? AND (? OR nick=? COLLATE NOCASE))
+			OR (nick=? COLLATE NOCASE AND (? OR client_id=?)))`,
+		code, key, verified || maxUses != 1, nick, nick, verified, clientID).Scan(&known); err != nil {
 		return InviteNotFound, err
 	}
 	if known == 0 {
@@ -188,8 +204,7 @@ type Ban struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-// AddBan records the ban and revokes the invite in the same transaction. An admitted
-// participant can reconnect without an invite, so fall back to their last recorded invite.
+// AddBan records the ban and revokes the invite in the same transaction.
 func (s *Store) AddBan(ctx context.Context, nick, clientID, by, inviteCode string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -210,11 +225,13 @@ func (s *Store) AddBan(ctx context.Context, nick, clientID, by, inviteCode strin
 		return nil
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM invites WHERE code=COALESCE(NULLIF(?, ''), (
+		SELECT NULLIF(invite_code, '') FROM member_admissions WHERE nick_key=?
+	), (
 		SELECT code FROM invite_clients
 		WHERE client_id=? OR nick=? COLLATE NOCASE
 		   OR nick=(SELECT nick FROM members WHERE nick_key=?)
 		ORDER BY first_at DESC, code LIMIT 1
-	))`, inviteCode, "account:"+key, nick, key)
+	))`, inviteCode, key, "account:"+key, nick, key)
 	if err != nil {
 		return err
 	}

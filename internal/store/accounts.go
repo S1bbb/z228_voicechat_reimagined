@@ -31,7 +31,22 @@ CREATE TABLE IF NOT EXISTS device_access (
 	nick_key TEXT NOT NULL,
 	PRIMARY KEY(client_id, nick_key)
 );
+CREATE INDEX IF NOT EXISTS device_access_nick ON device_access(nick_key);
+CREATE TABLE IF NOT EXISTS member_admissions (
+	nick_key TEXT PRIMARY KEY,
+	client_id TEXT NOT NULL,
+	invite_code TEXT NOT NULL
+);
 `
+
+func (s *Store) AdmissionDevice(ctx context.Context, nick string) (string, error) {
+	var clientID string
+	err := s.db.QueryRowContext(ctx, `SELECT client_id FROM member_admissions WHERE nick_key=?`, strings.ToLower(nick)).Scan(&clientID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return clientID, err
+}
 
 func (s *Store) HasInviteAccess(ctx context.Context, clientID, nick string, verified bool) (bool, error) {
 	var allowed bool
@@ -42,14 +57,28 @@ func (s *Store) HasInviteAccess(ctx context.Context, clientID, nick string, veri
 	return allowed, err
 }
 
-func (s *Store) GrantInviteAccess(ctx context.Context, clientID, nick string, verified bool) error {
-	key := strings.ToLower(nick)
-	if verified {
-		_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key) VALUES(?)`, key)
+func (s *Store) GrantInviteAccess(ctx context.Context, clientID, nick, inviteCode string, verified, accepted bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO device_access(client_id,nick_key) VALUES(?,?)`, clientID, key)
-	return err
+	defer tx.Rollback()
+	key := strings.ToLower(nick)
+	if accepted {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO member_admissions(nick_key,client_id,invite_code)
+			VALUES(?,?,?)`, key, clientID, inviteCode); err != nil {
+			return err
+		}
+	}
+	if verified {
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key) VALUES(?)`, key)
+	} else {
+		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO device_access(client_id,nick_key) VALUES(?,?)`, clientID, key)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 type Account struct {
@@ -71,7 +100,7 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Store) CreatePasswordAccount(ctx context.Context, nick, password, token string, expires time.Time, admitted bool) error {
+func (s *Store) CreatePasswordAccount(ctx context.Context, nick, password, token string, expires time.Time, admitted bool, clientID, inviteCode string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -87,6 +116,12 @@ func (s *Store) CreatePasswordAccount(ctx context.Context, nick, password, token
 	}
 	if admitted {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO account_access(nick_key) VALUES(?)`, key); err != nil {
+			return err
+		}
+	}
+	if clientID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO member_admissions(nick_key,client_id,invite_code)
+			VALUES(?,?,?)`, key, clientID, inviteCode); err != nil {
 			return err
 		}
 	}
@@ -135,6 +170,10 @@ func (s *Store) SetAccountPassword(ctx context.Context, nick, password string) e
 		return ErrNotFound
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM account_sessions WHERE nick_key=?`, key); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key)
+		SELECT nick_key FROM device_access WHERE nick_key=?`, key); err != nil {
 		return err
 	}
 	return tx.Commit()

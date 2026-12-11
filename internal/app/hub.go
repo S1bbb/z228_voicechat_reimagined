@@ -360,8 +360,6 @@ func normalizeNick(n string) (string, bool) {
 
 func (h *Hub) register(s *session, m *inMsg) bool {
 	ctx := context.Background()
-	inviteCode := ""
-	keyAccepted := false
 	clientID := strings.TrimSpace(m.ClientID)
 	if len(clientID) < 8 || len(clientID) > 64 {
 		s.send("hello-rejected", map[string]any{"reason": "client", "message": "Некорректный clientId."})
@@ -397,83 +395,10 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 			return false
 		}
 	}
-	// админ (валидный токен этого браузера) входит без ключа — чтобы не запереть себя снаружи
-	admitted, accessErr := h.opts.Store.HasInviteAccess(ctx, clientID, nick, verified)
-	if accessErr != nil {
-		s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось проверить доступ к серверу."})
+	replaced, canSetPassword, ok := h.admitSession(ctx, s, m, clientID, nick, token, newHash, verified, adminByToken)
+	if !ok {
 		return false
 	}
-	if !adminByToken && !admitted && h.accessRequired(ctx) {
-		if h.guard.blocked(s.ip) {
-			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Слишком много неверных попыток. Попробуйте через 15 минут."})
-			return false
-		}
-		code, msg := h.checkKey(ctx, m.Password, clientID, nick, verified)
-		if msg != "" {
-			if strings.TrimSpace(m.Password) == "" {
-				msg = "Сервер закрыт: нужен ключ доступа. Попросите у админа ссылку-приглашение."
-			} else if msg == msgBadKey {
-				if h.guard.fail(s.ip) {
-					log.Printf("отказ входа (%s): перебор ключа — IP заблокирован на 15 минут", s.ip)
-				} else {
-					log.Printf("отказ входа (%s): неверный ключ доступа", s.ip)
-				}
-			} else {
-				log.Printf("отказ входа (%s, %s): %s", s.ip, nick, msg)
-			}
-			s.send("hello-rejected", map[string]any{"reason": "key", "message": msg})
-			return false
-		}
-		inviteCode = code
-		keyAccepted = true
-	}
-	if verified && token == "" && newHash == "" {
-		token = randomHex(32)
-		if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
-			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
-			return false
-		}
-	}
-
-	key := strings.ToLower(nick)
-	h.mu.Lock()
-	var replaced []*session
-	for _, current := range h.sessionsForNickLocked(nick) {
-		if m.RegisterAccount || (token == "" && (current.accountVerified || current.clientID != clientID)) {
-			h.mu.Unlock()
-			s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
-			return false
-		}
-		if current.clientID == clientID || (token != "" && current.accountToken == token) {
-			replaced = append(replaced, current)
-		}
-	}
-	if newHash != "" {
-		token = randomHex(32)
-		if err := h.opts.Store.CreatePasswordAccount(ctx, nick, newHash, token, time.Now().Add(accountSessionTTL), admitted || keyAccepted); err != nil {
-			h.mu.Unlock()
-			log.Printf("create account: %v", err)
-			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось создать аккаунт."})
-			return false
-		}
-	} else if inviteCode != "" || (verified && (admitted || keyAccepted)) {
-		if err := h.opts.Store.GrantInviteAccess(ctx, clientID, nick, verified); err != nil {
-			h.mu.Unlock()
-			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось сохранить доступ к серверу."})
-			return false
-		}
-	}
-	s.id = randomHex(12)
-	s.inviteCode = inviteCode
-	s.clientID = clientID
-	s.nickname = nick
-	s.admin = adminByToken
-	s.accountToken = token
-	s.accountVerified = token != ""
-	s.audioMode = h.audioBy[key]
-	s.mediaToken = randomHex(24)
-	h.sessions[s.id] = s
-	h.mu.Unlock()
 
 	for _, old := range replaced {
 		old.send("replaced", map[string]any{"message": "Вы подключились из другой вкладки."})
@@ -523,8 +448,9 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		"dms":                     dms,
 		"bot":                     botNick,
 		"perms":                   allPerms,
+		"accountToken":            s.accountToken,
+		"canSetAccountPassword":   canSetPassword,
 	}
-	ready["accountToken"] = token
 	h.addLabelVisibility(s, ready, roles, userRoles, visible)
 	s.send("ready", ready)
 	h.channelBroadcastMu.Unlock()
@@ -532,6 +458,93 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	h.broadcastPresence()
 	h.broadcast("member", map[string]any{"member": seen}, s)
 	return true
+}
+
+func (h *Hub) admitSession(ctx context.Context, s *session, m *inMsg, clientID, nick, token, newHash string, verified, adminByToken bool) ([]*session, bool, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var replaced []*session
+	for _, current := range h.sessionsForNickLocked(nick) {
+		if m.RegisterAccount || (!verified && (current.accountVerified || current.clientID != clientID)) {
+			s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник уже занят."})
+			return nil, false, false
+		}
+		if current.clientID == clientID || (token != "" && current.accountToken == token) {
+			replaced = append(replaced, current)
+		}
+	}
+	inviteCode := ""
+	keyAccepted := false
+	admitted, accessErr := h.opts.Store.HasInviteAccess(ctx, clientID, nick, verified)
+	owner, ownerErr := h.opts.Store.AdmissionDevice(ctx, nick)
+	if accessErr != nil || ownerErr != nil {
+		s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось проверить доступ к серверу."})
+		return nil, false, false
+	}
+	if !verified && !adminByToken && !admitted && owner != "" && owner != clientID {
+		s.send("hello-rejected", map[string]any{"reason": "nickname-taken", "message": "Этот ник привязан к устройству первого входа. На нём можно задать пароль аккаунта."})
+		return nil, false, false
+	}
+	if !adminByToken && !admitted && h.accessRequired(ctx) {
+		if h.guard.blocked(s.ip) {
+			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Слишком много неверных попыток. Попробуйте через 15 минут."})
+			return nil, false, false
+		}
+		code, msg := h.checkKey(ctx, m.Password, clientID, nick, verified)
+		if msg != "" {
+			if strings.TrimSpace(m.Password) == "" {
+				msg = "Сервер закрыт: нужен ключ доступа. Попросите у админа ссылку-приглашение."
+			} else if msg == msgBadKey {
+				if h.guard.fail(s.ip) {
+					log.Printf("отказ входа (%s): перебор ключа — IP заблокирован на 15 минут", s.ip)
+				} else {
+					log.Printf("отказ входа (%s): неверный ключ доступа", s.ip)
+				}
+			} else {
+				log.Printf("отказ входа (%s, %s): %s", s.ip, nick, msg)
+			}
+			s.send("hello-rejected", map[string]any{"reason": "key", "message": msg})
+			return nil, false, false
+		}
+		inviteCode = code
+		keyAccepted = true
+	}
+	if verified && token == "" && newHash == "" {
+		token = randomHex(32)
+		if err := h.opts.Store.AddAccountSession(ctx, nick, token, time.Now().Add(accountSessionTTL)); err != nil {
+			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось сохранить вход."})
+			return nil, false, false
+		}
+	}
+
+	admissionDevice := ""
+	if keyAccepted {
+		admissionDevice = clientID
+	}
+	if newHash != "" {
+		token = randomHex(32)
+		if err := h.opts.Store.CreatePasswordAccount(ctx, nick, newHash, token, time.Now().Add(accountSessionTTL), admitted || keyAccepted, admissionDevice, inviteCode); err != nil {
+			log.Printf("create account: %v", err)
+			s.send("hello-rejected", map[string]any{"reason": "account", "message": "Не удалось создать аккаунт."})
+			return nil, false, false
+		}
+	} else if keyAccepted || (verified && admitted) {
+		if err := h.opts.Store.GrantInviteAccess(ctx, clientID, nick, inviteCode, verified, keyAccepted); err != nil {
+			s.send("hello-rejected", map[string]any{"reason": "key", "message": "Не удалось сохранить доступ к серверу."})
+			return nil, false, false
+		}
+	}
+	s.id = randomHex(12)
+	s.inviteCode = inviteCode
+	s.clientID = clientID
+	s.nickname = nick
+	s.admin = adminByToken
+	s.accountToken = token
+	s.accountVerified = token != ""
+	s.audioMode = h.audioBy[strings.ToLower(nick)]
+	s.mediaToken = randomHex(24)
+	h.sessions[s.id] = s
+	return replaced, !verified && (owner == clientID || (owner == "" && keyAccepted)), true
 }
 
 func (h *Hub) dropSession(s *session) {
@@ -695,8 +708,13 @@ func (h *Hub) handle(s *session, m *inMsg) {
 	case "ping":
 		s.send("pong", map[string]any{"t": m.T})
 	case "account-logout":
-		_ = st.DeleteAccountSession(ctx, s.accountToken)
+		h.mu.Lock()
+		token := s.accountToken
+		h.mu.Unlock()
+		_ = st.DeleteAccountSession(ctx, token)
 		s.closeAfterFlush()
+	case "account-password-create":
+		h.createOwnPassword(s, m.AccountPassword)
 
 	case "history":
 		if _, ok := h.channelAccess(ctx, s, m.ChannelID); !ok {

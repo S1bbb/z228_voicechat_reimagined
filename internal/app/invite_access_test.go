@@ -63,6 +63,56 @@ func TestInviteAccessSurvivesRevocation(t *testing.T) {
 	}
 }
 
+func TestGuestCanTurnInviteAdmissionIntoPasswordLogin(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Hub{
+		opts: Options{Store: st}, guard: newGuard(), sessions: make(map[string]*session),
+		passwordSlots: make(chan struct{}, 1),
+	}
+	ctx := context.Background()
+	const nick, invite, password = "Алиса", "one-time-invite", "пароль для двух устройств"
+	if err := st.CreateInvite(ctx, invite, "", "admin", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateInvite(ctx, "another-invite", "", "admin", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	device := func() *session { return &session{ip: "127.0.0.1", out: make(chan []byte, 32)} }
+	first := device()
+	if !h.register(first, &inMsg{Nickname: nick, ClientID: "original-device", Password: invite, RegisterAccount: true}) {
+		t.Fatal("guest could not accept an invite")
+	}
+	if h.register(device(), &inMsg{Nickname: "Боб", ClientID: "original-device", Password: invite}) {
+		t.Fatal("one-time invite admitted a second nickname on the same device")
+	}
+	h.unregister(first)
+	if h.register(device(), &inMsg{Nickname: "АЛИСА", ClientID: "another-device", Password: "another-invite"}) {
+		t.Fatal("another device claimed the admitted guest nickname")
+	}
+	if err := st.DeleteInvite(ctx, invite); err != nil {
+		t.Fatal(err)
+	}
+	returning := device()
+	if !h.register(returning, &inMsg{Nickname: nick, ClientID: "original-device"}) {
+		t.Fatal("the original device could not return without the invite")
+	}
+	h.handle(returning, &inMsg{Type: "account-password-create", AccountPassword: password})
+	if !returning.accountVerified || returning.accountToken == "" {
+		t.Fatal("password creation did not verify the current session")
+	}
+	second := device()
+	if !h.register(second, &inMsg{Nickname: nick, ClientID: "another-device", AccountPassword: password}) {
+		t.Fatal("password login on a second device required the original invite")
+	}
+	if h.register(device(), &inMsg{Nickname: nick, ClientID: "third-device", AccountPassword: "неверный пароль"}) {
+		t.Fatal("a wrong password was accepted")
+	}
+}
+
 func TestPasswordProtectedServerAdmitsAccountAcrossDevices(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
