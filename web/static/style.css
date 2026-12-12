@@ -2942,6 +2942,9 @@ body.resizing video {
 
 /* ---------- роли ---------- */
 
+.role-shortcut > span:first-child { min-width: 0; }
+.profile-role { display: flex; align-items: center; gap: 8px; }
+.profile-role > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .role-dot {
   width: 12px;
   height: 12px;

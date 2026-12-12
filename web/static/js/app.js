@@ -2736,6 +2736,20 @@ function userMenuByNick(e, nick) {
   userMenu(e, u || { id: "", nickname: nick, offline: true });
 }
 
+function openMemberRole(nickname) {
+  openSettings("adm-people");
+  const search = $(".member-search", settingsEl);
+  search.value = nickname;
+  search.oninput();
+  const row = $$(".member-actions", settingsEl).find(el => el.dataset.nick === nickname.toLowerCase());
+  if (!row) return;
+  row.addEventListener("toggle", () => {
+    $("select", row)?.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
+  }, { once: true });
+  row.open = true;
+}
+
 function userMenu(e, u) {
   e.preventDefault();
   e.stopPropagation();
@@ -2822,6 +2836,18 @@ function userMenu(e, u) {
   const manage = !isMe && u.nickname !== S.bot && (can("mute") && !u.offline || can("kick") && S.members.some((m) => m.nickname.toLowerCase() === key));
   if (manage) {
     menu.append(h("div.menu-sep"));
+    if (can("admin") && S.roles.length && S.members.some(m => m.nickname.toLowerCase() === key)) {
+      const current = S.roles.find(role => role.id === S.userRoles[key]);
+      const label = current
+        ? h("span.profile-role", null, h("span.role-dot", { style: { backgroundColor: current.color } }),
+          h("span", null, current.name))
+        : "Назначить роль";
+      const item = menuItem(label, () => openMemberRole(u.nickname), { iconName: "edit" });
+      item.classList.add("role-shortcut");
+      item.title = current ? "Изменить роль · " + current.name : "Назначить роль";
+      item.setAttribute("aria-label", item.title);
+      menu.append(item);
+    }
     if (can("mute") && !u.offline) {
       menu.append(menuItem("Заглушить для всех", () => (send("server-mute", { sessionId: u.id, value: !u.serverMuted }), closeLayer()), { check: !!u.serverMuted }));
       if (u.voiceChannelId || u.serverHum) {
