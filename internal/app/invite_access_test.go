@@ -209,3 +209,89 @@ func TestBanRevokesSharedInviteWithoutRemovingOtherParticipants(t *testing.T) {
 		t.Fatal("a new participant could use the revoked invite")
 	}
 }
+
+func TestInviteHistoryAndMemberLifecycle(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := &Hub{opts: Options{Store: st}, guard: newGuard(), sessions: make(map[string]*session), passwordSlots: make(chan struct{}, 1)}
+	device := func() *session {
+		return &session{ip: "127.0.0.1", out: make(chan []byte, 64), closing: make(chan struct{}), done: make(chan struct{})}
+	}
+	admin := device()
+	admin.admin, admin.nickname = true, "admin"
+	if err := st.CreateInvite(ctx, "team", "", "admin", 2, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateInvite(ctx, "available", "", "admin", 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	hello := &inMsg{Nickname: "Первый", ClientID: "device-one", Password: "team", RegisterAccount: true, AccountPassword: "password"}
+	first := device()
+	if !h.register(first, hello) {
+		t.Fatal("first seat")
+	}
+	h.unregister(first)
+	hello.Nickname, hello.ClientID = "Второй", "device-two"
+	another := device()
+	if !h.register(another, hello) {
+		t.Fatal("second seat")
+	}
+	h.unregister(another)
+	if err := st.ArchiveInvites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := st.Invites(ctx); err != nil || len(list) != 1 || list[0].Code != "available" {
+		t.Fatalf("history cleanup: %+v %v", list, err)
+	}
+	hello.Nickname, hello.ClientID = "Третий", "device-three"
+	if h.register(device(), hello) {
+		t.Fatal("archiving reopened a full invite")
+	}
+	hello.Nickname, hello.RegisterAccount = "первый", false
+	back := device()
+	if !h.register(back, hello) {
+		t.Fatal("old link failed on another device")
+	}
+	h.handle(admin, &inMsg{Type: "ban", Name: "Первый"})
+	close(back.done)
+	h.unregister(back)
+	if members, err := st.Members(ctx, -1); err != nil || len(members) != 1 || members[0].Nickname != "Второй" {
+		t.Fatalf("ban: %+v %v", members, err)
+	}
+	bans, err := st.Bans(ctx)
+	if err != nil || len(bans) != 1 {
+		t.Fatalf("bans: %+v %v", bans, err)
+	}
+	h.handle(admin, &inMsg{Type: "unban", ID: bans[0].ID})
+	restored := device()
+	if !h.register(restored, hello) {
+		t.Fatal("unban failed")
+	}
+	cmd := &inMsg{Type: "member-delete", Name: "Первый"}
+	h.handle(admin, cmd)
+	cmd.Text = cmd.Name
+	h.handle(device(), cmd)
+	if _, err := st.Account(ctx, cmd.Name); err != nil {
+		t.Fatal("unconfirmed or unauthorized deletion")
+	}
+	h.handle(admin, cmd)
+	close(restored.done)
+	h.unregister(restored)
+	if _, err := st.AccountSession(ctx, restored.accountToken); err != store.ErrNotFound {
+		t.Fatal("session survived deletion", err)
+	}
+	if _, err := st.Account(ctx, cmd.Name); err != store.ErrNotFound {
+		t.Fatal("account survived deletion", err)
+	}
+	if _, err := st.Seen(ctx, cmd.Name); err != store.ErrNotFound {
+		t.Fatal("deleted member returned", err)
+	}
+	hello.RegisterAccount, hello.Password = true, "available"
+	if h.register(device(), hello) {
+		t.Fatal("old DM identity could be reused")
+	}
+}

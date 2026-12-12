@@ -218,7 +218,7 @@ func (s *Store) AIMemoryDelete(ctx context.Context, id int64) error {
 
 // AIMemories — все заметки (свежие сначала).
 func (s *Store) AIMemories(ctx context.Context, limit int) ([]AIMemory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, nick, note, created_by, created_at FROM ai_memory ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, nick, note, created_by, created_at FROM ai_memory WHERE nick_key NOT IN (SELECT nick FROM bans) ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}

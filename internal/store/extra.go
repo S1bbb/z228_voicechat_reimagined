@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS invite_clients(
 	first_at  INTEGER NOT NULL,
 	PRIMARY KEY(code, client_id)
 );
+CREATE TABLE IF NOT EXISTS retired_nicks(nick_key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS bans(
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	nick       TEXT NOT NULL,              -- ник в нижнем регистре
@@ -72,6 +73,8 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	for _, c := range append([]struct{ table, column, def string }{
+		{"accounts", "banner_color", "TEXT NOT NULL DEFAULT ''"},
+		{"invites", "archived", "INTEGER NOT NULL DEFAULT 0"},
 		{"invites", "max_uses", "INTEGER NOT NULL DEFAULT 0"}, // 0 — без ограничения, 1 — разовый
 		{"invites", "expires_at", "INTEGER"},                  // NULL — бессрочный
 		{"roles", "perms", "TEXT NOT NULL DEFAULT ''"},        // права через запятую
@@ -238,9 +241,18 @@ func (s *Store) AddBan(ctx context.Context, nick, clientID, by, inviteCode strin
 	return tx.Commit()
 }
 
-func (s *Store) RemoveBan(ctx context.Context, id int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM bans WHERE id=?`, id)
-	return err
+func (s *Store) RemoveBan(ctx context.Context, id int64) (Member, error) {
+	var key string
+	err := s.db.QueryRowContext(ctx, `DELETE FROM bans WHERE id=? RETURNING nick`, id).Scan(&key)
+	if err != nil {
+		return Member{}, err
+	}
+	var m Member
+	err = s.db.QueryRowContext(ctx, `SELECT nick,last_seen FROM members WHERE nick_key=?`, key).Scan(&m.Nickname, &m.LastSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Member{}, nil
+	}
+	return m, err
 }
 
 func (s *Store) Bans(ctx context.Context) ([]Ban, error) {
@@ -279,9 +291,16 @@ type Member struct {
 // Seen отмечает, что ник сейчас в сети (вход или выход).
 func (s *Store) Seen(ctx context.Context, nick string) (Member, error) {
 	now := nowMs()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO members(nick_key,nick,first_seen,last_seen) VALUES(?,?,?,?)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO members(nick_key,nick,first_seen,last_seen)
+		SELECT ?1,?2,?3,?4 WHERE NOT EXISTS (SELECT 1 FROM bans WHERE nick=?1)
+		AND NOT EXISTS (SELECT 1 FROM retired_nicks WHERE nick_key=?1)
 		ON CONFLICT(nick_key) DO UPDATE SET nick=excluded.nick, last_seen=excluded.last_seen`,
 		strings.ToLower(nick), nick, now, now)
+	if err == nil {
+		if n, e := res.RowsAffected(); e != nil || n == 0 {
+			return Member{}, ErrNotFound
+		}
+	}
 	return Member{Nickname: nick, LastSeen: now}, err
 }
 
@@ -421,4 +440,50 @@ func (s *Store) DMMembers(ctx context.Context, channelID int64) ([]string, error
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// ArchiveInvites keeps the account bindings, including those from older clients.
+func (s *Store) ArchiveInvites(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE invites SET archived=1 WHERE archived=0 AND
+ (expires_at<=? OR (max_uses>0 AND max_uses<=(SELECT COUNT(*) FROM invite_clients WHERE code=invites.code)))`, nowMs())
+	return err
+}
+
+func (s *Store) Retired(ctx context.Context, nick string) (bool, error) {
+	var retired bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM retired_nicks WHERE nick_key=?)`, strings.ToLower(nick)).Scan(&retired)
+	return retired, err
+}
+
+// DeleteMember reserves the name because old messages and DMs identify accounts by nick.
+func (s *Store) DeleteMember(ctx context.Context, nick string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	key := strings.ToLower(nick)
+	res, err := tx.ExecContext(ctx, `INSERT INTO retired_nicks SELECT nick_key FROM members WHERE nick_key=?`, key)
+	if err != nil {
+		return err
+	}
+	if count, err := res.RowsAffected(); err != nil || count != 1 {
+		return ErrNotFound
+	}
+	for _, query := range []string{
+		"DELETE FROM accounts WHERE nick_key=?",
+		"DELETE FROM members WHERE nick_key=?",
+		"DELETE FROM member_admissions WHERE nick_key=?",
+		"DELETE FROM device_access WHERE nick_key=?",
+		"DELETE FROM user_roles WHERE nick=?",
+		"DELETE FROM avatars WHERE nick=?",
+		"DELETE FROM ai_memory WHERE nick_key=?",
+		"DELETE FROM voice_sessions WHERE nick_key=?",
+		"DELETE FROM bans WHERE nick=?",
+	} {
+		if _, err = tx.ExecContext(ctx, query, key); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

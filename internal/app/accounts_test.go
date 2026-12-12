@@ -72,3 +72,47 @@ func TestSelfRegistrationProtectsExistingNicknames(t *testing.T) {
 		t.Fatal("a valid saved session required another password")
 	}
 }
+
+func TestChangeOwnPasswordKeepsOnlyCurrentSession(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	h := &Hub{
+		opts: Options{Store: st}, guard: newGuard(),
+		sessions: make(map[string]*session), passwordSlots: make(chan struct{}, 1),
+	}
+	device := func() *session { return &session{ip: "127.0.0.1", out: make(chan []byte, 32)} }
+	first, second := device(), device()
+	hello := inMsg{Nickname: "Алиса", ClientID: "device-one", RegisterAccount: true, AccountPassword: "1234"}
+	if !h.register(first, &hello) {
+		t.Fatal("registration failed")
+	}
+	hello.RegisterAccount, hello.ClientID = false, "device-two"
+	if !h.register(second, &hello) {
+		t.Fatal("second login failed")
+	}
+	h.unregister(second)
+	change := inMsg{Type: "account-password-change", Password: "wrong", AccountPassword: "5678"}
+	h.handle(first, &change)
+	ctx := context.Background()
+	if _, err := st.AccountSession(ctx, second.accountToken); err != nil {
+		t.Fatal("incorrect current password revoked a session")
+	}
+	change.Password = "1234"
+	h.handle(first, &change)
+	if _, err := st.AccountSession(ctx, first.accountToken); err != nil {
+		t.Fatal("current session expired")
+	}
+	if _, err := st.AccountSession(ctx, second.accountToken); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("old session survived password change")
+	}
+	if h.register(device(), &hello) {
+		t.Fatal("old password still accepted")
+	}
+	hello.AccountPassword = change.AccountPassword
+	if !h.register(device(), &hello) {
+		t.Fatal("new password rejected")
+	}
+}

@@ -211,7 +211,7 @@ type Invite struct {
 
 func (s *Store) Invites(ctx context.Context) ([]Invite, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT code, label, created_by, created_at, uses, last_used_at, max_uses, expires_at,
-		(SELECT COUNT(*) FROM invite_clients c WHERE c.code=invites.code) FROM invites ORDER BY created_at`)
+		(SELECT COUNT(*) FROM invite_clients c WHERE c.code=invites.code) FROM invites WHERE archived=0 ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}

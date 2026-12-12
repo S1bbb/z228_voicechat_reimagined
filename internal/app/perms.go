@@ -5,7 +5,6 @@ import (
 	"log"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Права ролей. Админ по паролю может всё; роль с правом "admin" — тоже.
@@ -32,6 +31,8 @@ var cmdPerm = map[string]string{
 	"channel-move":          PermChannels,
 	"kick":                  PermKick,
 	"ban":                   PermKick,
+	"member-delete":         PermAdmin,
+	"invite-archive":        PermInvites,
 	"unban":                 PermKick,
 	"bans":                  PermKick,
 	"disconnect-voice":      PermMute,
@@ -115,7 +116,7 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 	ctx := context.Background()
 	st := h.opts.Store
 	switch m.Type {
-	case "ban":
+	case "ban", "member-delete":
 		h.accountMu.Lock()
 		defer h.accountMu.Unlock()
 		var target *session
@@ -142,35 +143,52 @@ func (h *Hub) handleBans(s *session, m *inMsg) {
 			s.sendError("Пользователь не найден.")
 			return
 		}
-		if strings.EqualFold(nick, s.nickname) {
-			s.sendError("Себя забанить нельзя.")
+		if strings.EqualFold(nick, s.nickname) || targetAdmin && (!myAdmin || m.Type == "member-delete") {
+			s.sendError("Действие недоступно для этого аккаунта.")
 			return
 		}
-		if targetAdmin && !myAdmin {
-			s.sendError("Администратора забанить нельзя.")
+		real, known, err := st.MemberNick(ctx, nick)
+		if err != nil || !known {
+			s.sendError("Участник не найден.")
 			return
 		}
-		if err := st.AddBan(ctx, nick, clientID, s.nickname, code); err != nil {
+		nick = real
+		reason, message := "banned", "Вас забанил администратор "+s.nickname+"."
+		deleting := m.Type == "member-delete"
+		if deleting {
+			if !h.can(s, PermAdmin) || m.Text != nick {
+				s.sendError("Для удаления введите ник участника.")
+				return
+			}
+			if err := st.DeleteMember(ctx, nick); err != nil {
+				s.sendError("Не удалось удалить аккаунт.")
+				return
+			}
+			reason, message = "account", "Администратор удалил ваш аккаунт."
+		} else if err := st.AddBan(ctx, nick, clientID, s.nickname, code); err != nil {
 			s.sendError("Не удалось забанить.")
 			return
 		}
-		log.Printf("%s забанил %s", s.nickname, nick)
+		log.Printf("%s: %s %s", s.nickname, m.Type, nick)
 		for _, target := range targets {
-			target.send("kicked", map[string]any{"message": "Вас забанил администратор " + s.nickname + ".", "reason": "banned"})
-			go func(t *session) {
-				time.Sleep(200 * time.Millisecond)
-				h.dropSession(t)
-				h.broadcastPresence()
-			}(target)
+			target.send("kicked", map[string]any{"message": message, "reason": reason})
+			h.dropSession(target)
 		}
-		h.broadcast("member-gone", map[string]any{"nickname": nick}, nil)
-		if h.can(s, PermInvites) {
+		h.broadcastPresence()
+		h.broadcast("member-gone", map[string]any{"nickname": nick, "deleted": deleting}, nil)
+		if !deleting && h.can(s, PermInvites) {
 			h.sendInvites(s)
 		}
 	case "unban":
-		if err := st.RemoveBan(ctx, m.ID); err != nil {
+		h.accountMu.Lock()
+		defer h.accountMu.Unlock()
+		member, err := st.RemoveBan(ctx, m.ID)
+		if err != nil {
 			s.sendError("Не удалось разбанить.")
 			return
+		}
+		if member.Nickname != "" {
+			h.broadcast("member", map[string]any{"member": member}, nil)
 		}
 	}
 	h.sendBans(s)

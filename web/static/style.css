@@ -400,8 +400,14 @@ a:hover {
   z-index: 2;
   user-select: none;
 }
-.server-header:hover {
+.server-header:hover,
+.server-header[aria-expanded="true"] {
   background: var(--bg-modifier-hover);
+}
+.server-header[aria-expanded="true"] .server-header-chev { transform: rotate(180deg); }
+.server-header:focus-visible, .server-menu button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
 }
 .server-header {
   gap: 10px;
@@ -445,6 +451,8 @@ a:hover {
 
 .server-menu {
   position: absolute;
+  overflow-y: auto;
+  max-height: calc(100% - 78px);
   top: 54px;
   left: 10px;
   right: 10px;
@@ -2019,6 +2027,7 @@ a:hover {
 }
 .settings-nav {
   flex: 0 0 268px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -2089,9 +2098,11 @@ a:hover {
 }
 .settings-nav-list {
   flex: 1;
-  min-height: 0;
+  min-height: 100px;
   overflow-y: auto;
 }
+.settings-nav input[type="search"] { flex-shrink: 0; }
+.settings-nav-list .muted { padding: 8px 12px; }
 .settings-nav-item {
   position: relative;
   display: flex;
@@ -2176,6 +2187,25 @@ a:hover {
   max-width: 740px;
   margin-inline: auto;
 }
+.settings-options .radio-row {
+  width: 100%;
+  text-align: left;
+}
+.settings-extra { margin-top: 16px; }
+.settings-extra summary {
+  cursor: pointer;
+  padding-block: 12px;
+  color: var(--interactive-normal);
+  font-weight: 600;
+}
+.settings-extra summary:hover { color: var(--interactive-active); }
+.settings-content-inner .feature-account-form .field { margin-bottom: 0; }
+.settings-content-inner .feature-account-form p { margin: 0; }
+.settings-content-inner .toggle-row { flex-wrap: wrap; }
+.settings-content-inner .toggle-row > :first-child { flex: 1 1 160px; }
+.settings-content-inner .input { min-width: 0; }
+.settings-content-inner .stats-tabs { flex-wrap: wrap; }
+.settings-content-inner .profile-edit-name { min-width: 96px; }
 .settings-content h2 {
   margin: 0 0 20px;
   font-size: 20px;
@@ -2214,11 +2244,13 @@ a:hover {
   padding: 12px 0;
   border-bottom: 1px solid var(--bg-modifier-hover);
 }
+label.toggle-row { cursor: pointer; }
 .toggle-row .t {
   font-weight: 500;
   color: var(--header-primary);
 }
 .toggle-row .d {
+  display: block;
   font-size: 14px;
   color: var(--text-muted);
   margin-top: 4px;
@@ -2416,6 +2448,32 @@ a:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.member-directory {
+  max-height: 46vh;
+  overflow-y: auto;
+  margin-top: 10px;
+}
+.member-directory .name .small { display: block; }
+.member-directory summary { cursor: pointer; list-style: none; }
+.member-directory summary:hover, .member-actions[open] summary { background: var(--bg-modifier-hover); }
+.member-directory .member-role {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-actions[open] summary > span:last-child { transform: rotate(180deg); }
+.member-controls, .member-controls label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.member-controls { padding: 10px 8px; }
+.member-controls label { width: 100%; }
+.member-controls select { flex: 1; min-width: 0; max-width: 260px; }
+.ban-row { flex-wrap: wrap; }
+.ban-row .name { min-width: 100px; }
 .admin-row .icon-btn {
   width: 28px;
   height: 28px;
@@ -2740,6 +2798,50 @@ body.resizing video {
 }
 .profile-edit-banner {
   height: 80px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+}
+.profile-edit-banner .banner-change {
+  margin: 10px;
+  gap: 6px;
+  color: white;
+  background: rgb(0 0 0 / 60%);
+}
+.banner-change span { display: flex; }
+.profile-edit-banner .banner-change:hover { background: rgb(0 0 0 / 78%); }
+.banner-preview {
+  height: 76px;
+  border-radius: 8px;
+  padding: 10px 16px;
+}
+.banner-preview .avatar { box-shadow: 0 0 0 3px var(--bg-secondary); }
+.banner-swatches {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px;
+  margin: 18px 0;
+}
+.banner-swatch {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+}
+.banner-swatch[aria-pressed=true] {
+  box-shadow: inset 0 0 0 3px var(--bg-secondary), 0 0 0 2px var(--header-primary);
+}
+.banner-custom, .banner-custom label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.banner-custom input[type=color] { width: 40px; height: 32px; padding: 2px; cursor: pointer; }
+@media (max-width: 430px) {
+  .banner-swatches { grid-template-columns: repeat(4, 1fr); justify-items: center; }
+  .banner-swatch { width: 36px; }
 }
 .profile-edit-body {
   display: flex;
@@ -3096,8 +3198,45 @@ body.dragging-user .channel {
   border-color: var(--danger);
   color: #fff;
 }
-.admin-row.dead {
-  opacity: 0.5;
+.invite-toolbar, .invite-line, .invite-link, .invite-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.invite-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.invite-toolbar .stats-tabs { margin: 0; }
+.invite-search { flex: 1 1 220px; max-width: 310px; }
+.invite-list { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.invite-row { background: var(--bg-secondary); border-radius: var(--radius); }
+.invite-line { padding: 0 12px; }
+.invite-heading {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  text-align: left;
+  color: var(--header-primary);
+}
+.invite-heading > span:first-child { display: flex; transform: rotate(-90deg); }
+.invite-heading[aria-expanded="true"] > span:first-child { transform: none; }
+.invite-text { display: grid; gap: 4px; overflow-wrap: anywhere; min-width: 0; }
+.invite-heading:hover strong { text-decoration: underline; }
+.invite-details { padding: 0 16px 16px 40px; }
+.invite-details p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.invite-link { align-items: flex-end; margin-bottom: 16px; }
+.invite-link .field { flex: 1; min-width: 0; margin: 0; }
+.invite-link .btn { min-height: 40px; }
+@media (max-width: 540px) {
+  .invite-search { max-width: none; }
+  .invite-line { flex-wrap: wrap; gap: 0; }
+  .invite-heading { flex-basis: 100%; }
+  .invite-line .btn { margin: 0 0 12px 28px; min-height: 36px; }
+  .invite-details { padding-inline: 12px; }
+  .invite-link { flex-wrap: wrap; }
+  .invite-link .field { flex-basis: 100%; }
 }
 
 /* ---------- «Что нового» ---------- */

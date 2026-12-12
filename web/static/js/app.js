@@ -1,6 +1,7 @@
 import { $, $$, h, avatar, avatarColor, setAvatarSource, lsGet, lsSet, randomId, renderMarkdown, mentionsMe, isEmojiOnly, fmtTime, fmtFull, fmtStamp, fmtDay, sameDay, fmtSize } from "./util.js";
 import { icon } from "./icons.js";
 import { Voice, micTest, voicePreview, sfx, unlockSfx, setSfxOutput, rtcConstructor, rtcDiagnostics, qualityLevel } from "./voice.js";
+import { noiseSuppressionSupported } from "./noise.js";
 import { VOICE_FILTERS } from "./voicefx.js";
 import { isDesktop, initDesktop, desktopInfo, desktopPtt, desktopBinding, refreshInfo as refreshDesktopInfo, invoke as desktopInvoke, stateChanged as desktopStateChanged } from "./desktop.js";
 import { EMOJI_GROUPS, QUICK_REACTIONS } from "./emoji.js";
@@ -270,8 +271,8 @@ function onMessage(m) {
       }
       if (m.reason === "unknown-account" || m.reason === "device" || m.reason === "nickname") S.loginStep = "nick";
       if (m.reason === "account") clearAccountSession();
+      if (m.reason === "banned") S.password = "";
       if (m.reason === "key" || m.reason === "password" || m.reason === "banned") {
-        S.password = "";
         lsSet("z228.password", "");
       }
       showLogin(m.message, m.reason === "key" || m.reason === "password", m.reason === "account");
@@ -408,6 +409,10 @@ function onMessage(m) {
       renderAll();
       renderSettings(); // меню настроек зависит от прав
       return;
+    case "account-password-changed":
+      $(".profile-password")?.reset();
+      toast("Пароль изменён. На других устройствах нужно войти заново.", "ok");
+      return;
     case "account-password-saved":
       toast(`Пароль обновлён · ${m.name}`, "ok");
       if (settingsSection === "adm-accounts") renderSettings();
@@ -426,6 +431,15 @@ function onMessage(m) {
     case "role-created":
       toast(can("admin") ? "Роль создана." : "Метка создана.", "ok");
       return;
+    case "banner-color": {
+      if (m.color) S.bannerColors.set(m.nickname, m.color);
+      else S.bannerColors.delete(m.nickname);
+      for (const banner of $$("[data-profile-banner]")) {
+        if (banner.dataset.profileBanner === m.nickname) banner.style.backgroundColor = profileColor(m.nickname);
+      }
+      if (m.nickname === S.me.nickname.toLowerCase()) toast("Цвет фона сохранён.", "ok");
+      return;
+    }
     case "avatar":
       if (m.url) S.avatars[m.nickname] = m.url;
       else delete S.avatars[m.nickname];
@@ -435,7 +449,7 @@ function onMessage(m) {
       return;
     case "invites":
       S.invites = m;
-      if (isAdminSection()) renderSettings();
+      if (settingsSection === "adm-access") renderSettings();
       return;
     case "dms":
       onDms(m.dms || []);
@@ -451,13 +465,21 @@ function onMessage(m) {
       const i = S.members.findIndex((x) => x.nickname.toLowerCase() === m.member.nickname.toLowerCase());
       if (i >= 0) S.members[i] = m.member;
       else S.members.unshift(m.member);
+      if (settingsSection === "adm-people" || settingsSection === "adm-accounts") renderSettings();
       renderMembers();
       return;
     }
-    case "member-gone":
-      S.members = S.members.filter((x) => x.nickname.toLowerCase() !== m.nickname.toLowerCase());
+    case "member-gone": {
+      const key = m.nickname.toLowerCase();
+      if (m.deleted) { delete S.userRoles[key]; delete S.avatars[key]; S.bannerColors?.delete(key); }
+      for (const field of $$(".access-members input")) {
+        if (field.value === key) field.closest("label").remove();
+      }
+      S.members = S.members.filter((x) => x.nickname.toLowerCase() !== key);
+      if (settingsSection === "adm-people" || settingsSection === "adm-accounts" || settingsSection === "adm-roles") renderSettings();
       renderMembers();
       return;
+    }
     case "bans":
       S.bans = m.bans || [];
       if (isAdminSection()) renderSettings();
@@ -486,7 +508,7 @@ function onMessage(m) {
     case "desktop-invite":
       S.desktopInvite = m;
       if (S.onDesktopInvite) S.onDesktopInvite(m);
-      if (isAdminSection()) renderSettings();
+      if (settingsSection === "adm-access") renderSettings();
       return;
     case "pong":
       S.ping = Math.round(performance.now() - m.t);
@@ -500,6 +522,8 @@ function onReady(m) {
   S.accountToken = m.accountToken || "";
   lsSet("z228.accountToken", S.accountToken);
   $("#loginAccountPassword").value = "";
+  keyInput.value = "";
+  showServerKey(false);
   S.ready = true;
   S.reconnectDelay = 1000;
   S.me = { id: m.sessionId, nickname: m.nickname };
@@ -513,6 +537,7 @@ function onReady(m) {
   S.labelRoleIds = new Set(m.labelRoleIds || []);
   S.labelRules = m.labelRules || {};
   S.avatars = m.avatars || {};
+  S.bannerColors = new Map(Object.entries(m.bannerColors || {}));
   S.roles = m.roles || [];
   S.userRoles = m.userRoles || {};
   S.users = m.users || [];
@@ -1264,9 +1289,6 @@ function renderMembers() {
   // кто бывал на сервере, но сейчас не в сети
   const online = new Set(S.users.map((u) => u.nickname.toLowerCase()));
   const known = new Map((S.members || []).map(m => [m.nickname.toLowerCase(), m]));
-  for (const [key, conversation] of conversations) {
-    if (!known.has(key)) known.set(key, { nickname: conversation.peer });
-  }
   const off = [...known.values()].filter(m => !online.has(m.nickname.toLowerCase()) && m.nickname !== S.bot)
     .sort(priority).filter((m, i) => i < 60 || conversations.has(m.nickname.toLowerCase()));
   if (!off.length) return;
@@ -2721,7 +2743,7 @@ function userMenu(e, u) {
   const key = u.nickname.toLowerCase();
   const card = h("div.profile-card");
   card.append(
-    h("div.banner-top", { style: { background: avatarColor(u.nickname) } }),
+    profileBanner(u.nickname, "banner-top"),
     avatar(u.nickname, 80),
     h(
       "div.body",
@@ -2797,19 +2819,9 @@ function userMenu(e, u) {
     menu.append(menuItem("Сменить аватарку", () => openSettings("profile"), { iconName: "edit" }));
     menu.append(menuItem("Настройки", () => openSettings(), { iconName: "gear" }));
   }
-  const manage = !isMe && u.nickname !== S.bot && (can("admin") || can("mute") || can("kick"));
+  const manage = !isMe && u.nickname !== S.bot && (can("mute") && !u.offline || can("kick") && S.members.some((m) => m.nickname.toLowerCase() === key));
   if (manage) {
     menu.append(h("div.menu-sep"));
-    if (can("admin") && (S.roles || []).length) {
-      const cur = (S.userRoles || {})[key] || 0;
-      menu.append(h("div.menu-label", null, "Роль"));
-      for (const r of [{ id: 0, name: "Без роли" }, ...S.roles]) {
-        menu.append(
-          menuItem(r.name, () => (send("role-assign", { name: u.nickname, id: r.id }), closeLayer()), { check: cur === r.id })
-        );
-      }
-      menu.append(h("div.menu-sep"));
-    }
     if (can("mute") && !u.offline) {
       menu.append(menuItem("Заглушить для всех", () => (send("server-mute", { sessionId: u.id, value: !u.serverMuted }), closeLayer()), { check: !!u.serverMuted }));
       if (u.voiceChannelId || u.serverHum) {
@@ -2845,7 +2857,7 @@ function banDialog(u) {
   modal({
     title: "Забанить " + u.nickname,
     body: [
-      h("p", null, "Бан отключит этого участника и закроет вход по его нику и из его браузера."),
+      h("p", null, "Участник потеряет доступ к серверу. Аккаунт и роль сохранятся. Снять бан можно в разделе «Участники и баны»."),
       h("p.muted.small", null, "Приглашение будет отозвано. Остальные, кто уже вошёл по нему, сохранят доступ."),
     ],
     okText: "Забанить",
@@ -3220,7 +3232,7 @@ function channelAccessDialog(ch) {
   const selectedMembers = ch.access?.members || [];
   const labels = new Map((S.members || []).map(({ nickname }) => [nickname.toLowerCase(), nickname]));
   labels.set(S.me.nickname.toLowerCase(), S.me.nickname);
-  for (const key of selectedMembers) if (!labels.has(key)) labels.set(key, key);
+
   const choices = (title, items, selected) => {
     const fields = items.map(([value, name]) => {
       const input = h("input", { type: "checkbox", checked: selected.includes(value), value });
@@ -3231,6 +3243,7 @@ function channelAccessDialog(ch) {
   };
   const roles = choices(folder ? "Роли и метки" : "Роли", (S.roles || []).map((role) => [role.id, folder ? roleTag(role) : role.name]), selectedRoles);
   const members = choices("Участники", Array.from(labels).sort((a, b) => a[1].localeCompare(b[1], "ru")), selectedMembers);
+  members.classList.add("access-members");
   const options = h("div.channel-access-grid", { hidden: !restricted.checked }, roles, members);
   restricted.onchange = () => { options.hidden = !restricted.checked; };
   modal({
@@ -3274,49 +3287,65 @@ function deleteChannelDialog(ch) {
 let settingsSection = "voice";
 let settingsEl = null;
 let settingsIndex = false;
+let settingsOpener = null;
+let lastPersonalSection = "voice";
+let lastServerSection = "";
 let stopMicTest = null;
 let stopPreview = null; // «Послушать себя» с фильтром голоса
 
 function openSettings(section) {
   closeLayer();
-  settingsIndex = !section;
-  settingsSection = section || "voice";
+  settingsIndex = mobileLayout.matches && (!section || section === "server");
+  settingsSection = section === "server" ? lastServerSection || firstAdminTab() : section || lastPersonalSection;
   if (!settingsEl) {
-    settingsEl = h("div.settings");
+    settingsOpener = document.activeElement;
+    $("#app").inert = true;
+    settingsEl = h("div.settings", { role: "dialog", "aria-label": "Настройки", "aria-modal": "true" });
     document.body.append(settingsEl);
   }
   renderSettings();
+  const target = mobileLayout.matches && !settingsIndex ? ".settings-back" : ".settings-nav [aria-current=page]";
+  $(target, settingsEl)?.focus();
 }
 
 function closeSettings() {
   if (settingsEl?.contains(layerAnchor)) closeLayer();
+  inviteView = null;
   S.invitesRequested = false;
   S.bansRequested = false;
   S.aiRequested = false;
+  S.aiMemoryRequested = false;
   S.desktopInviteRequested = false;
   if (stopMicTest) stopMicTest.stop();
   stopMicTest = null;
   if (stopPreview) stopPreview.stop();
   stopPreview = null;
+  S.onVoiceStats = null;
   if (settingsEl) settingsEl.remove();
   settingsEl = null;
+  $("#app").inert = false;
+  settingsOpener?.focus({ preventScroll: true });
+  settingsOpener = null;
 }
 
 function toggleRow(title, desc, value, onChange) {
-  const sw = h("button.switch" + (value ? ".on" : ""), { role: "switch", "aria-label": title, "aria-checked": String(!!value) });
+  const sw = h("button.switch" + (value ? ".on" : ""), {
+    type: "button", role: "switch", "aria-label": title, "aria-checked": String(!!value),
+    dataset: { settingsControl: title },
+  });
   sw.onclick = () => {
     const v = !sw.classList.contains("on");
     sw.classList.toggle("on", v);
     sw.setAttribute("aria-checked", String(v));
     onChange(v);
   };
-  return h("div.toggle-row", null, h("div", null, h("div.t", null, title), desc ? h("div.d", null, desc) : null), sw);
+  return h("label.toggle-row", null, h("span", null, h("span.t", null, title), desc ? h("span.d", null, desc) : null), sw);
 }
 
 function select(options, value, onChange) {
   const sel = h("select.input");
   for (const [v, label] of options) sel.append(h("option", { value: v, selected: v === value }, label));
-  sel.onchange = () => onChange(sel.value);
+  if (onChange) sel.onchange = () => onChange(sel.value);
   return sel;
 }
 
@@ -3375,12 +3404,38 @@ function confirmSettingsExit(admin = false) {
   dialog.showModal();
 }
 
+// A nonempty title links directly to the matching section heading.
+const settingsSearchTerms = {
+  profile: [["", "аватар фото ник фон цвет обложка"], ["Смена пароля", "пароль безопасность"]],
+  voice: [
+    ["", "голос устройство ввода вывод наушники динамики громкость"],
+    ["Проверка микрофона", "микрофон тест"],
+    ["Режим ввода", "рация push-to-talk ptt"],
+    ["Обработка звука", "шумодав шумоподавление rnnoise"],
+    ["Дополнительные настройки микрофона", "гейт порог эхо усиление"],
+    ["Фильтр голоса", "эффекты изменить голос"],
+  ],
+  video: [["", "видео"], ["Демонстрация экрана", "стрим трансляция качество"]],
+  look: [["Тема", "светлая тёмная"], ["Дизайн", "острова классический"], ["Палитра", "цвета"]],
+  notify: [["", "звуки сообщения оповещения"]],
+  keys: [["", "сочетания разметка"], ...(isDesktop ? [["Глобальные клавиши", "рация ptt"]] : [])],
+  app: [["Версия", "обновление"], ["Сервер", "сменить сервер"], ["", "ярлык рабочий стол"]],
+  admin: [["", "пароль администратора"]],
+  "adm-access": [["", "приглашение ссылка инвайт ключи доступа"]],
+  "adm-people": [["", "бан блокировка онлайн назначить роль удалить участника"]],
+  "adm-accounts": [["", "аккаунты пароль участника"]],
+  "adm-channels": [["", "папки"]],
+  "adm-ai": [["", "бот deepseek память картинки"]],
+  "adm-backup": [["", "бэкап скачать"]],
+};
+
 const settingsServerIcons = {
   admin: "lock",
   "adm-access": "lock",
   "adm-people": "users",
   "adm-roles": "crown",
-  "adm-accounts": "user",
+  "adm-accounts": "lock",
+  "adm-stats": "chart",
   "adm-labels": "eye",
   "adm-channels": "hash",
   "adm-ai": "sparkle",
@@ -3390,7 +3445,14 @@ const settingsServerIcons = {
 function renderSettings() {
   if (!settingsEl) return;
   if (settingsEl.contains(layerAnchor)) closeLayer();
-  const drafts = settingsDrafts();
+  if (settingsSection !== "adm-access") inviteView = null;
+  const sameSection = settingsEl.dataset.section === settingsSection;
+  const directory = sameSection && $(".member-directory", settingsEl);
+  const expanded = sameSection && $("details.settings-extra[open]", settingsEl);
+  const drafts = sameSection ? settingsDrafts() : null;
+  const scrollTop = sameSection ? $(".settings-content-scroll", settingsEl)?.scrollTop : 0;
+  const previousSearch = $(".settings-nav input[type=search]", settingsEl);
+  const searching = previousSearch && document.activeElement === previousSearch;
   if (stopMicTest) {
     stopMicTest.stop();
     stopMicTest = null;
@@ -3404,38 +3466,49 @@ function renderSettings() {
     settingsSection = tabs[0]?.[0] || "admin";
   }
   const onServer = isAdminSection();
+  settingsEl.dataset.section = settingsSection;
+  if (onServer) lastServerSection = settingsSection;
+  else if (settingsSection !== "donate") lastPersonalSection = settingsSection;
   const previousFocus = document.activeElement?.dataset.settingsControl;
   const previousList = $(".settings-nav-list", settingsEl);
   const previousGroup = previousList?.dataset.group;
   const previousScroll = previousList?.scrollTop || 0;
   settingsEl.classList.toggle("settings-index", settingsIndex);
+  S.onVoiceStats = null;
   settingsEl.replaceChildren();
 
   const appSections = [
     ["profile", "Профиль", "user"],
-    ["voice", "Голос и видео", "headphones"],
+    ["voice", "Звук и микрофон", "headphones"],
+    ["video", "Камера и экран", "camera"],
     ["look", "Внешний вид", "sliders"],
     ["notify", "Уведомления", "bell"],
     ["keys", "Горячие клавиши", "keyboard"],
-    ...(isDesktop ? [["app", "Приложение", "screen"]] : []),
+    ...(isDesktop ? [["app", "Приложение для ПК", "screen"]] : []),
   ];
   const serverSections = tabs.length
     ? tabs.map(([id, label]) => [id, label, settingsServerIcons[id]])
     : [["admin", "Войти как админ", settingsServerIcons.admin]];
-  const navBtn = (id, label, iconName) => h("button.settings-nav-item" + (settingsSection === id ? ".sel" : ""), {
+  const navBtn = (id, label, iconName, heading) => h("button.settings-nav-item" + (settingsSection === id ? ".sel" : ""), {
     type: "button",
     "aria-current": settingsSection === id ? "page" : null,
     dataset: { settingsControl: id },
     onclick: () => {
+      search.value = "";
       settingsSection = id;
       settingsIndex = false;
       renderSettings();
+      const destination = $$("h3, summary", settingsEl).find((el) => el.textContent === heading);
+      if (destination?.matches("summary")) destination.parentElement.open = true;
+      if (destination) destination.scrollIntoView({ block: "start" });
+      else $(".settings-content-scroll", settingsEl).scrollTop = 0;
       if (mobileLayout.matches) $(".settings-back", settingsEl)?.focus();
+      else $(".settings-nav [aria-current=page]", settingsEl)?.focus({ preventScroll: true });
     },
   }, h("span.settings-nav-icon", { html: icon(iconName, 18) }), h("span", null, label));
   const switchGroup = (server) => {
     if (server === onServer) return;
-    settingsSection = server ? serverSections[0][0] : "profile";
+    settingsSection = server ? lastServerSection || serverSections[0][0] : lastPersonalSection;
     renderSettings();
   };
   const groupButton = (server, label) => h("button", {
@@ -3447,15 +3520,41 @@ function renderSettings() {
   const closeButton = () => h("button.icon-btn", {
     type: "button", title: "Закрыть настройки", "aria-label": "Закрыть настройки", html: icon("close", 20), onclick: closeSettings,
   });
-  const list = h("div.settings-nav-list", { dataset: { group: onServer ? "server" : "app" } },
-    (onServer ? serverSections : appSections).map(([id, label, iconName]) => navBtn(id, label, iconName)));
+  const groups = h("div.settings-groups", { role: "group", "aria-label": "Группы настроек" },
+    groupButton(false, "Личные"), groupButton(true, "Сервер"));
+  const list = h("div.settings-nav-list", { dataset: { group: onServer ? "server" : "app" } });
+  const search = h("input.input", { type: "search", placeholder: "Поиск настроек", "aria-label": "Поиск настроек" });
+  search.value = previousSearch?.value || "";
+  const filterSections = () => {
+    const query = search.value.trim().toLowerCase().replaceAll("ё", "е");
+    groups.hidden = !!query;
+    list.replaceChildren();
+    const sections = query ? [...appSections, ...serverSections] : onServer ? serverSections : appSections;
+    for (const [id, label, iconName] of sections) {
+      if (!query || label.toLowerCase().includes(query)) {
+        list.append(navBtn(id, label, iconName));
+        continue;
+      }
+      for (const [title, keywords] of settingsSearchTerms[id] || []) {
+        if ((title + " " + keywords).toLowerCase().replaceAll("ё", "е").includes(query)) {
+          list.append(navBtn(id, title || label, iconName, title));
+        }
+      }
+    }
+    if (!list.childElementCount) list.append(h("p.muted.small", { role: "status" }, "Ничего не найдено"));
+  };
+  search.oninput = filterSections;
+  search.onkeydown = (event) => {
+    if (event.key === "Enter") $("button", list)?.click();
+    if (event.key === "ArrowDown") $("button", list)?.focus();
+  };
+  filterSections();
   const nickname = S.me?.nickname || S.nick;
   const nav = h("nav.settings-nav", { "aria-label": "Разделы настроек" },
     h("div.settings-nav-header", null, h("h2", null, "Настройки"), h("div.settings-mobile-close", null, closeButton())),
     h("div.settings-account", null, avatar(nickname, 36),
       h("div.settings-account-text", null, h("strong", null, nickname), S.admin ? h("span", null, "Вход администратора") : null)),
-    h("div.settings-groups", { role: "group", "aria-label": "Группы настроек" },
-      groupButton(false, "Приложение"), groupButton(true, "Сервер")),
+    search, groups,
     list,
     h("div.settings-nav-footer", null,
       navBtn("donate", "Поддержать", "heart"),
@@ -3486,26 +3585,35 @@ function renderSettings() {
         if (tab[2]) c.append(h("p.muted", { style: { marginTop: "-8px" } }, tab[2]));
         tab[3](c);
       }
-    : { profile: settingsProfile, voice: settingsVoice, look: settingsLook, notify: settingsNotify, keys: settingsKeys, app: settingsApp, admin: settingsAdmin, donate: settingsDonate }[settingsSection];
+    : { profile: settingsProfile, voice: settingsVoice, video: settingsVideo, look: settingsLook, notify: settingsNotify, keys: settingsKeys, app: settingsApp, admin: settingsAdmin, donate: settingsDonate }[settingsSection];
   fn(content);
+  if (expanded && $("details.settings-extra", content)) $("details.settings-extra", content).open = true;
   restoreDrafts(drafts);
+  $(".member-search", settingsEl)?.oninput();
+  if (directory && settingsSection === "adm-people") {
+    const next = $(".member-directory", settingsEl);
+    const opened = new Set($$("details[open]", directory).map(row => row.dataset.nick));
+    for (const row of $$("details", next)) row.open = opened.has(row.dataset.nick);
+    next.scrollTop = directory.scrollTop;
+  }
+  if (scrollTop) $(".settings-content-scroll", settingsEl).scrollTop = scrollTop;
+  if (searching) search.focus({ preventScroll: true });
   if (list.dataset.group === previousGroup) list.scrollTop = previousScroll;
   if (previousFocus) {
-    $$(".settings-nav [data-settings-control]", settingsEl)
+    $$("[data-settings-control]", settingsEl)
       .find((button) => button.dataset.settingsControl === previousFocus)?.focus({ preventScroll: true });
   }
 }
 
-async function settingsVoice(c) {
+function settingsVoice(c) {
   const s = S.settings;
-  c.append(h("h2", null, "Голос и видео"));
+  c.append(h("h2", null, "Звук и микрофон"));
   const inSel = h("div");
   const outSel = h("div");
-  const camSel = h("div");
-  c.append(
-    h("div.grid2", null, h("label.field", null, h("span", null, "Устройство ввода"), inSel), h("label.field", null, h("span", null, "Устройство вывода"), outSel)),
-    h("label.field", { style: { maxWidth: "calc(50% - 8px)" } }, h("span", null, "Камера"), camSel)
-  );
+  c.append(h("div.grid2", null,
+    h("label.field", null, h("span", null, "Микрофон"), inSel),
+    h("label.field", null, h("span", null, "Наушники или динамики"), outSel)
+  ));
 
   const fillDevices = async () => {
     let devs = [];
@@ -3533,16 +3641,6 @@ async function settingsVoice(c) {
       outSelect.title = "Браузер не поддерживает выбор устройства вывода";
     }
     outSel.append(outSelect);
-    const cams = [["", "По умолчанию"], ...devs.filter((d) => d.kind === "videoinput" && d.deviceId).map((d, i) => [d.deviceId, d.label || `Камера ${i + 1}`])];
-    camSel.innerHTML = "";
-    camSel.append(
-      select(cams, s.videoDevice || "", async (v) => {
-        s.videoDevice = v;
-        saveSettings();
-        // включённую камеру сразу переключаем на новую
-        if (voice.cameraStream && (await voice.startCamera())) renderStage();
-      })
-    );
   };
   fillDevices();
 
@@ -3565,7 +3663,7 @@ async function settingsVoice(c) {
     voice.setInputVolume(+inVol.value);
     saveSettings();
   };
-  c.append(h("div.grid2", null, h("label.field", null, volLabel, vol), h("label.field", null, inVolLabel, inVol)));
+  c.append(h("div.grid2", null, h("label.field", null, inVolLabel, inVol), h("label.field", null, volLabel, vol)));
 
   c.append(h("h3", null, "Проверка микрофона"));
   // индикатор в дБ: шкала от -80 до 0, отметка — порог гейта
@@ -3586,7 +3684,9 @@ async function settingsVoice(c) {
   };
   const testBtn = h("button.btn.btn-primary", null, "Проверить");
   const startTest = async () => {
-    stopMicTest = await micTest(voice.micConstraints(), showLevel, { rnnoise: s.rnnoise, gate: s.gate, thresholdDb: s.gateDb });
+    const test = await micTest(voice.micConstraints(), showLevel, { rnnoise: s.rnnoise, gate: s.gate, thresholdDb: s.gateDb });
+    if (!testBtn.isConnected) return test.stop();
+    stopMicTest = test;
     testBtn.textContent = "Остановить";
     fillDevices(); // после разрешения появляются названия устройств
   };
@@ -3612,19 +3712,16 @@ async function settingsVoice(c) {
 
   c.append(h("h3", null, "Режим ввода"));
   if (isDesktop) {
-    c.append(
-      h(
-        "div.info-box",
-        null,
-        desktopPtt() ? "Режим рации включён: клавиша назначена в приложении. " : "Сейчас микрофон работает постоянно. ",
-        "Клавиши рации, мьюта и оглушения (работают поверх игр) — в разделе ",
-        h("a", { href: "#", onclick: (e) => (e.preventDefault(), (settingsSection = "app"), renderSettings()) }, "«Приложение»"),
-        "."
-      )
-    );
+    c.append(h("div.toggle-row", null,
+      h("div.t", null, desktopPtt() ? "Рация · " + desktopInfo().bindings.ptt.name : "Микрофон включён постоянно"),
+      h("button.btn", { onclick: () => {
+        settingsSection = "keys";
+        renderSettings();
+      } }, "Настроить рацию")
+    ));
   }
   if (!isDesktop) c.append(
-    toggleRow("Режим рации (Push-to-Talk)", "Микрофон работает, только пока зажата клавиша. Работает, когда окно чата активно.", s.pushToTalk, (v) => {
+    toggleRow("Режим рации", "Удерживайте клавишу, чтобы говорить в активном окне чата.", s.pushToTalk, (v) => {
       s.pushToTalk = v;
       saveSettings();
       voice.applyMicGate();
@@ -3702,37 +3799,31 @@ async function settingsVoice(c) {
     saveSettings();
     voice.restartMic();
   };
+  const advanced = h("details.settings-extra", { open: s.gate },
+    h("summary", null, "Дополнительные настройки микрофона"),
+    toggleRow("Порог включения микрофона", "Звук тише порога не передаётся.", s.gate, (value) => {
+      s.gate = value;
+      restart();
+      renderSettings();
+    }),
+    s.gate ? gateControls() : null,
+    toggleRow("Подавление эха", null, s.echoCancellation, (value) => {
+      s.echoCancellation = value;
+      restart();
+    }),
+    toggleRow("Автоматическая громкость микрофона", null, s.autoGainControl, (value) => {
+      s.autoGainControl = value;
+      restart();
+    })
+  );
   c.append(
-    toggleRow(
-      "Шумодав RNNoise",
-      null,
-      s.rnnoise,
-      (v) => {
-        s.rnnoise = v;
-        restart();
-        renderSettings();
-      }
-    ),
-    ...(s.rnnoise
-      ? []
-      : [toggleRow("Шумоподавление браузера", "Простое встроенное шумоподавление. С RNNoise не нужно.", s.noiseSuppression, (v) => ((s.noiseSuppression = v), restart()))]),
-    toggleRow(
-      "Шумовой гейт",
-      null,
-      s.gate,
-      (v) => {
-        s.gate = v;
-        restart();
-        if (stopMicTest) {
-          stopMicTest.stop();
-          stopMicTest = null;
-        }
-        renderSettings();
-      }
-    ),
-    ...(s.gate ? [gateControls()] : []),
-    toggleRow("Эхоподавление", null, s.echoCancellation, (v) => ((s.echoCancellation = v), restart())),
-    toggleRow("Автоматическая регулировка усиления", null, s.autoGainControl, (v) => ((s.autoGainControl = v), restart()))
+    toggleRow("Шумоподавление", null, s.rnnoise || s.noiseSuppression, (enabled) => {
+      s.rnnoise = enabled && noiseSuppressionSupported();
+      s.noiseSuppression = enabled && !s.rnnoise;
+      restart();
+      renderSettings();
+    }),
+    advanced
   );
 
   // ---- фильтр голоса ----
@@ -3766,8 +3857,10 @@ async function settingsVoice(c) {
   drawFx();
   const prevBtn = h("button.btn", null, "Послушать себя");
   const startPreview = async () => {
-    stopPreview = await voicePreview({ ...voice.micConstraints(), echoCancellation: true }, { rnnoise: s.rnnoise, filter: s.voiceFilter, gain: s.inputVolume }, s.outputDevice);
-    prevBtn.textContent = "Хватит";
+    const preview = await voicePreview({ ...voice.micConstraints(), echoCancellation: true }, { rnnoise: s.rnnoise, filter: s.voiceFilter, gain: s.inputVolume }, s.outputDevice);
+    if (!prevBtn.isConnected) return preview.stop();
+    stopPreview = preview;
+    prevBtn.textContent = "Остановить";
     prevBtn.classList.add("btn-primary");
   };
   prevBtn.onclick = async () => {
@@ -3793,6 +3886,29 @@ async function settingsVoice(c) {
     )
   );
 
+}
+
+function settingsVideo(c) {
+  const s = S.settings;
+  const camSel = h("div");
+  c.append(h("h2", null, "Камера и экран"), h("label.field", null, h("span", null, "Камера"), camSel));
+  const fillCameras = async () => {
+    let devs = [];
+    try {
+      devs = await navigator.mediaDevices.enumerateDevices();
+    } catch {}
+    const cams = [["", "По умолчанию"], ...devs.filter((d) => d.kind === "videoinput" && d.deviceId).map((d, i) => [d.deviceId, d.label || `Камера ${i + 1}`])];
+    camSel.innerHTML = "";
+    camSel.append(
+      select(cams, s.videoDevice || "", async (v) => {
+        s.videoDevice = v;
+        saveSettings();
+        // включённую камеру сразу переключаем на новую
+        if (voice.cameraStream && (await voice.startCamera())) renderStage();
+      })
+    );
+  };
+  fillCameras();
   c.append(h("h3", null, "Демонстрация экрана"));
   c.append(
     h(
@@ -3818,6 +3934,54 @@ function keyLabel(code) {
 }
 
 // ---------- профиль и аватарка ----------
+
+function profileColor(nick) {
+  return S.bannerColors?.get(nick.toLowerCase()) || avatarColor(nick);
+}
+
+function profileBanner(nick, className, ...children) {
+  return h("div." + className, {
+    dataset: { profileBanner: nick.toLowerCase() }, style: { backgroundColor: profileColor(nick) },
+  }, ...children);
+}
+
+function editProfileColor(nick) {
+  let chosen = S.bannerColors?.get(nick.toLowerCase()) || "";
+  const preview = h("div.banner-preview", null, avatar(nick, 56));
+  const custom = h("input", { type: "color", "aria-label": "Свой цвет" });
+  const reset = h("button.btn.btn-link", { onclick: () => choose("") }, "По умолчанию");
+  const colors = [
+    ["#eb459e", "Розовый"], ["#e24b50", "Красный"], ["#ed852f", "Оранжевый"],
+    ["#36a269", "Зелёный"], ["#0891b2", "Бирюзовый"], ["#4078df", "Синий"],
+    ["#8855d9", "Фиолетовый"], ["#444958", "Графитовый"],
+  ];
+  const swatches = colors.map(([color, name]) => h("button.banner-swatch", {
+    title: name, "aria-label": name, style: { backgroundColor: color }, onclick: () => choose(color),
+  }));
+  function choose(color) {
+    chosen = color;
+    const value = color || avatarColor(nick);
+    preview.style.backgroundColor = value;
+    if (custom.value !== value) custom.value = value;
+    reset.disabled = !color;
+    swatches.forEach((button, i) => button.setAttribute("aria-pressed", String(colors[i][0] === value)));
+  }
+  custom.oninput = () => choose(custom.value);
+  choose(chosen);
+  modal({
+    title: "Цвет фона профиля",
+    body: [preview, h("div.banner-swatches", null, swatches),
+      h("div.banner-custom", null, h("label", null, custom, "Свой цвет"), reset)],
+    okText: "Сохранить",
+    onOk: () => {
+      if (chosen === (S.bannerColors?.get(nick.toLowerCase()) || "")) return;
+      if (!send("set-banner-color", { text: chosen })) {
+        toast("Нет связи с сервером.", "error");
+        return false;
+      }
+    },
+  });
+}
 
 function settingsProfile(c) {
   const nick = S.me.nickname;
@@ -3849,12 +4013,14 @@ function settingsProfile(c) {
     h(
       "div.profile-edit",
       null,
-      h("div.profile-edit-banner", { style: { background: avatarColor(nick) } }),
+      profileBanner(nick, "profile-edit-banner",
+        h("button.btn.btn-sm.banner-change", { onclick: () => editProfileColor(nick) },
+          h("span", { html: icon("edit", 15) }), "Цвет фона")),
       h(
         "div.profile-edit-body",
         null,
         big,
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div.profile-edit-name", null, nick), h("div.muted.small", null, "Аватарка привязана к нику и видна всем.")),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div.profile-edit-name", null, nick)),
         h(
           "div",
           { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
@@ -3865,6 +4031,26 @@ function settingsProfile(c) {
     ),
     status,
     input
+  );
+  const current = h("input", { type: "password", required: true, autocomplete: "current-password", maxlength: 256 });
+  const next = h("input", { type: "password", required: true, autocomplete: "new-password", minlength: 4, maxlength: 256 });
+  c.append(
+    h("h3", null, "Смена пароля"),
+    h("form.feature-account-form.profile-password", {
+      onsubmit: (event) => {
+        event.preventDefault();
+        if (next.value === current.value) {
+          toast("Новый пароль совпадает с текущим.", "error");
+          next.focus();
+          return;
+        }
+        send("account-password-change", { password: current.value, accountPassword: next.value });
+      },
+    },
+    h("label.field", null, h("span", null, "Текущий пароль"), current),
+    h("label.field", null, h("span", null, "Новый пароль · от 4 символов"), next),
+    h("p.muted.small", null, "На других устройствах понадобится войти заново."),
+    h("button.btn.btn-primary", { type: "submit" }, "Сменить пароль")),
   );
 }
 
@@ -3885,62 +4071,29 @@ async function prepareAvatar(file) {
 }
 
 function settingsLook(c) {
-  c.append(h("h2", null, "Внешний вид"), h("h3", null, "Тема"));
-  for (const [id, label] of [
-    ["dark", "Тёмная"],
-    ["light", "Светлая"],
-  ]) {
-    c.append(
-      h(
-        "div.radio-row" + (S.settings.theme === id ? ".sel" : ""),
-        {
-          onclick: () => {
-            S.settings.theme = id;
-            saveSettings();
-            applyTheme();
-            renderSettings();
-          },
+  c.append(h("h2", null, "Внешний вид"));
+  const groups = [
+    ["theme", "Тема", [["dark", "Тёмная"], ["light", "Светлая"]]],
+    ["design", "Дизайн", DESIGNS],
+    ["palette", "Палитра", PALETTES],
+  ];
+  for (const [key, title, options] of groups) {
+    c.append(h("h3", null, title));
+    const group = h("div.settings-options", { role: "group", "aria-label": title });
+    for (const [id, label] of options) {
+      const active = S.settings[key] === id;
+      group.append(h("button.radio-row" + (active ? ".sel" : ""), {
+        type: "button", "aria-pressed": String(active), dataset: { settingsControl: key + "-" + id },
+        onclick: () => {
+          S.settings[key] = id;
+          saveSettings();
+          applyTheme();
+          renderSettings();
         },
-        h("span.menu-check" + (S.settings.theme === id ? ".on" : "")),
-        label
-      )
-    );
-  }
-  c.append(h("h3", null, "Дизайн"));
-  for (const [id, label] of DESIGNS) {
-    c.append(
-      h(
-        "div.radio-row" + (S.settings.design === id ? ".sel" : ""),
-        {
-          onclick: () => {
-            S.settings.design = id;
-            saveSettings();
-            applyTheme();
-            renderSettings();
-          },
-        },
-        h("span.menu-check" + (S.settings.design === id ? ".on" : "")),
-        label
-      )
-    );
-  }
-  c.append(h("h3", null, "Палитра"));
-  for (const [id, label] of PALETTES) {
-    c.append(
-      h(
-        "div.radio-row" + (S.settings.palette === id ? ".sel" : ""),
-        {
-          onclick: () => {
-            S.settings.palette = id;
-            saveSettings();
-            applyTheme();
-            renderSettings();
-          },
-        },
-        h("span.menu-check" + (S.settings.palette === id ? ".on" : "")),
-        label, h("span.palette-preview", { dataset: { sample: id }, "aria-hidden": "true" })
-      )
-    );
+      }, h("span.menu-check" + (active ? ".on" : "")), label,
+      key === "palette" ? h("span.palette-preview", { dataset: { sample: id }, "aria-hidden": "true" }) : null));
+    }
+    c.append(group);
   }
 }
 
@@ -3961,14 +4114,16 @@ const DESIGNS = [
 function settingsNotify(c) {
   c.append(h("h2", null, "Уведомления"));
   c.append(
-    toggleRow("Звуки", "Вход/выход в голосовом канале, микрофон, упоминания.", S.settings.sounds, (v) => ((S.settings.sounds = v), saveSettings())),
-    toggleRow("Звук личных сообщений", "Для закрытых переписок. Работает и при выключенных общих звуках.", S.settings.dmSound, (v) => {
+    h("h3", null, "Звуки"),
+    toggleRow("Звуки чата", "Звонки, микрофон и упоминания.", S.settings.sounds, (v) => ((S.settings.sounds = v), saveSettings())),
+    toggleRow("Звук личных сообщений", "Работает независимо от звуков чата.", S.settings.dmSound, (v) => {
       S.settings.dmSound = v;
       saveSettings();
       if (v) sfx("dm");
     }),
-    toggleRow("Звук входа в голосовой канал", "Для всех голосовых каналов.", S.settings.voicePing, (v) => ((S.settings.voicePing = v), saveSettings())),
-    toggleRow("Уведомления на рабочем столе", "Когда вас упоминают, а вкладка свёрнута.", S.settings.notifications, async (v) => {
+    toggleRow("Вход в другие голосовые каналы", "Сигнал, когда кто-то входит в другой канал. Требует включённых звуков чата.", S.settings.voicePing, (v) => ((S.settings.voicePing = v), saveSettings())),
+    h("h3", null, "На рабочем столе"),
+    toggleRow("Показывать упоминания", "Когда окно чата свёрнуто.", S.settings.notifications, async (v) => {
       if (v && "Notification" in window && Notification.permission !== "granted") {
         const p = await Notification.requestPermission();
         if (p !== "granted") {
@@ -3985,6 +4140,12 @@ function settingsNotify(c) {
 
 function settingsKeys(c) {
   c.append(h("h2", null, "Горячие клавиши"));
+  if (isDesktop) {
+    const info = desktopInfo();
+    if (info) desktopShortcuts(c, info);
+    else c.append(h("p.muted", null, "Нет связи с приложением. Перезапустите его, чтобы настроить глобальные клавиши."));
+    c.append(h("h3", null, "В окне чата"));
+  }
   const rows = [
     ["Ctrl + Shift + M", "Выключить / включить микрофон"],
     ["Ctrl + Shift + D", "Выключить / включить звук"],
@@ -3995,29 +4156,24 @@ function settingsKeys(c) {
     ["Esc", "Закрыть окно / отменить ответ"],
   ];
   for (const [k, d] of rows) c.append(h("div.toggle-row", null, h("div.t", null, d), h("span.keybind", { style: { display: "inline-flex", alignItems: "center" } }, k)));
-  c.append(h("h3", null, "Разметка сообщений"));
-  c.append(h("div.info-box", { html: "<b>**жирный**</b> · <i>*курсив*</i> · <u>__подчёркнутый__</u> · <s>~~зачёркнутый~~</s> · ||спойлер|| · `код` · ```блок кода``` · &gt; цитата · @ник" }));
+  const formatting = h("details.settings-extra", null, h("summary", null, "Разметка сообщений"));
+  c.append(formatting);
+  formatting.append(h("div.info-box", { html: "<b>**жирный**</b> · <i>*курсив*</i> · <u>__подчёркнутый__</u> · <s>~~зачёркнутый~~</s> · ||спойлер|| · `код` · ```блок кода``` · &gt; цитата · @ник" }));
 }
 
 // ---------- приложение (только в десктопе) ----------
 
-function settingsApp(c) {
-  const info = desktopInfo();
-  c.append(h("h2", null, "Приложение"));
-  if (!info) {
-    c.append(h("p.muted", null, "Нет связи с приложением. Перезапустите ZALUPA228."));
-    return;
-  }
+function desktopShortcuts(c, info) {
   const setOptions = (patch) =>
-    desktopInvoke("desktop_set_options", { pttReleaseMs: info.pttReleaseMs, pttSound: info.pttSound, ...patch })
+    desktopInvoke("desktop_set_options", { pttReleaseMs: desktopInfo().pttReleaseMs, pttSound: desktopInfo().pttSound, ...patch })
       .then(refreshDesktopInfo)
       .catch((e) => toast("Не удалось сохранить: " + e, "error"));
 
   c.append(h("h3", null, "Глобальные клавиши"));
   const actions = [
     ["ptt", "Рация", "Микрофон открыт, пока клавиша зажата"],
-    ["mute", "Мьют", "Выключить / включить микрофон"],
-    ["deafen", "Оглушение", "Выключить / включить звук"],
+    ["mute", "Включить или выключить микрофон", ""],
+    ["deafen", "Включить или выключить звук", ""],
   ];
   for (const [action, title, desc] of actions) {
     const b = info.bindings && info.bindings[action];
@@ -4042,7 +4198,7 @@ function settingsApp(c) {
         window.removeEventListener("keyup", block, true);
       }, 400);
       await refreshDesktopInfo();
-      if (settingsSection === "app") renderSettings();
+      if (settingsSection === "keys") renderSettings();
     };
     const clear = b
       ? h(
@@ -4061,30 +4217,30 @@ function settingsApp(c) {
       h(
         "div.toggle-row",
         null,
-        h("div", null, h("div.t", null, title), h("div.d", null, desc)),
+        h("div", null, h("div.t", null, title), desc ? h("div.d", null, desc) : null),
         h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, clear, kb)
       )
     );
   }
 
-  const relText = (ms) => `Задержка отпускания рации: ${ms} мс`;
-  const relLabel = h("span", null, relText(info.pttReleaseMs));
-  const rel = h("input", { type: "range", min: 0, max: 1000, step: 10, value: info.pttReleaseMs });
-  rel.oninput = () => (relLabel.textContent = relText(rel.value));
-  rel.onchange = () => setOptions({ pttReleaseMs: +rel.value });
-  c.append(
-    h("label.field", { style: { marginTop: "16px" } }, relLabel, rel),
-    h("p.muted.small", null, "Микрофон закрывается чуть позже, чем вы отпустили клавишу, — чтобы не обрезался конец слова."),
-    toggleRow("Звук рации", null, info.pttSound, (v) => setOptions({ pttSound: v })),
-    h(
-      "div.info-box",
-      { style: { marginTop: "16px", borderLeftColor: "var(--warning)" } },
-      h("b", null, "Если клавиши не работают в игре. "),
-      "Игра, запущенная от администратора, не пускает к себе клавиши из обычных программ — запустите ZALUPA228 тоже от администратора " +
-        "(правой кнопкой по ярлыку → «Запуск от имени администратора»). Клавиши ловятся так же, как в Discord; некоторые античиты такое не любят, но обычно всё работает."
-    )
-  );
+  if (info.bindings?.ptt) {
+    const relText = (ms) => "Задержка выключения микрофона · " + ms + " мс";
+    const relLabel = h("span", null, relText(info.pttReleaseMs));
+    const rel = h("input", { type: "range", min: 0, max: 1000, step: 10, value: info.pttReleaseMs });
+    rel.oninput = () => (relLabel.textContent = relText(rel.value));
+    rel.onchange = () => setOptions({ pttReleaseMs: +rel.value });
+    c.append(h("label.field", { style: { marginTop: "16px" } }, relLabel, rel),
+      toggleRow("Звук рации", null, info.pttSound, (v) => setOptions({ pttSound: v })));
+  }
+}
 
+function settingsApp(c) {
+  const info = desktopInfo();
+  c.append(h("h2", null, "Приложение для ПК"));
+  if (!info) {
+    c.append(h("p.muted", null, "Нет связи с приложением. Перезапустите ZALUPA228."));
+    return;
+  }
   const sc = h("button.btn", null, info.shortcut ? "Создать заново" : "Создать ярлык");
   sc.onclick = async () => {
     sc.disabled = true;
@@ -4099,11 +4255,10 @@ function settingsApp(c) {
     }
   };
   c.append(
-    h("h3", null, "Ярлык"),
     h(
       "div.toggle-row",
       null,
-      h("div", null, h("div.t", null, "Ярлык на рабочем столе"), h("div.d", null, info.shortcut ? "Есть на рабочем столе." : "Сейчас ярлыка нет — ZALUPA228 можно найти в меню «Пуск».")),
+      h("div", null, h("div.t", null, "Ярлык на рабочем столе"), h("div.d", null, info.shortcut ? "Создан" : "Не создан")),
       sc
     )
   );
@@ -4134,22 +4289,25 @@ const isAdminSection = () => settingsSection === "admin" || settingsSection.star
 // подразделы администрирования: [id, название, пояснение, отрисовка]; видны только при нужном праве
 function adminTabs() {
   const tabs = [];
-  if (can("invites")) tabs.push(["adm-access", "Ключи доступа", "Ссылки-приглашения на сервер и строка для приложения.", settingsAccess]);
+  if (can("invites")) tabs.push(["adm-access", "Приглашения", "", settingsAccess]);
   if (can("mute") || can("kick"))
     tabs.push([
       "adm-people",
       "Участники и баны",
       "",
       (c) => {
-        settingsOnline(c);
+        settingsMembers(c);
         if (can("kick")) settingsBans(c);
       },
     ]);
-  if (can("admin")) tabs.push(["adm-roles", "Роли и права", "Цвет роли, её место в списке участников и что она разрешает.", settingsRoles]);
-  if (can("admin")) tabs.push(["adm-accounts", "Аккаунты", "", settingsAccounts]);
+  if (can("admin")) tabs.push(["adm-roles", "Роли и права", "", settingsRoles]);
+  if (can("admin")) {
+    tabs.push(["adm-accounts", "Сброс пароля", "", settingsAccounts]);
+    tabs.push(["adm-stats", "Статистика голоса", "", settingsStats]);
+  }
   if (!can("admin") && can("create_labels")) tabs.push(["adm-labels", "Метки", "Создание цветных меток для папок.", settingsRoleCreate]);
-  if (can("channels") || can("create_folders")) tabs.push(["adm-channels", "Каналы", "", settingsChannels]);
-  if (can("admin")) tabs.push(["adm-ai", "ИИ", "", settingsAI]);
+  if (can("channels") || can("create_folders")) tabs.push(["adm-channels", "Каналы и папки", "", settingsChannels]);
+  if (can("admin")) tabs.push(["adm-ai", "ИИ-бот", "", settingsAI]);
   if (can("admin")) tabs.push(["adm-backup", "Резервные копии", "", settingsBackup]);
   return tabs;
 }
@@ -4161,8 +4319,7 @@ function settingsBackup(c) {
     h(
       "p.muted",
       null,
-      "Сервер сам раз в сутки копирует базу (чат, каналы, роли, ключи, аватарки) и хранит 7 последних копий у себя. " +
-        "Скачайте полную копию к себе — она переживёт даже потерю VPS. В архиве база и все загруженные файлы."
+      "Сервер хранит 7 ежедневных копий базы. В архив для скачивания входят база и загруженные файлы."
     ),
     h("button.btn.btn-primary", { onclick: () => send("backup-download") }, "Скачать резервную копию")
   );
@@ -4170,32 +4327,39 @@ function settingsBackup(c) {
 
 function settingsAdmin(c) {
   c.append(h("h2", null, "Вход для администратора"));
-  const pw = h("input", { type: "password", placeholder: "Пароль администратора" });
-  const go = () => send("admin-login", { password: pw.value });
-  // не «e.key === "Enter" && go()»: false из onkeydown отменяет нажатие — в поле не печаталось ничего
-  pw.onkeydown = (e) => {
-    if (e.key === "Enter") go();
-  };
-  c.append(
-    h("p.muted", null, "Пароль администратора задаётся на сервере (ADMIN_PASSWORD) или выводится в консоль при первом запуске."),
-    h("div", { style: { display: "flex", gap: "8px", maxWidth: "420px" } }, pw, h("button.btn.btn-primary", { onclick: go }, "Войти"))
-  );
-  pw.classList.add("input");
+  const pw = h("input.input", { type: "password", required: true, autocomplete: "current-password" });
+  c.append(h("form.feature-account-form", {
+    onsubmit: (event) => {
+      event.preventDefault();
+      send("admin-login", { password: pw.value });
+      pw.value = "";
+    },
+  }, h("label.field", null, h("span", null, "Пароль администратора сервера"), pw),
+  h("button.btn.btn-primary", { type: "submit" }, "Войти как администратор")));
   setTimeout(() => pw.focus());
 }
 
 function settingsAccounts(c) {
   const nick = h("input", { maxlength: 32, autocomplete: "off", required: true, list: "accountMembers" });
   const pw = h("input", { type: "password", minlength: 4, maxlength: 256, autocomplete: "new-password", required: true });
-  c.append(h("form.feature-account-form", {
+  c.append(h("p.muted", null, "Задайте участнику новый пароль. Это завершит все его сеансы."), h("form.feature-account-form", {
     onsubmit: (e) => {
       e.preventDefault();
-      send("account-password-set", { name: nick.value, accountPassword: pw.value });
-      pw.value = "";
+      const name = nick.value.trim();
+      if (!name) return nick.focus();
+      modal({
+        title: "Сбросить пароль?",
+        body: h("p", null, "Пользователь «" + name + "» будет отключён на всех устройствах."),
+        okText: "Сбросить пароль",
+        danger: true,
+        onOk: () => {
+          if (send("account-password-set", { name, accountPassword: pw.value })) pw.value = "";
+        },
+      });
     },
   }, h("label.field", null, h("span", null, "Ник участника"), nick),
     h("datalist#accountMembers", null, (S.members || []).map((m) => h("option", { value: m.nickname }))),
-    h("label.field", null, h("span", null, "Новый пароль"), pw), h("button.btn.btn-primary", { type: "submit" }, "Задать пароль")));
+    h("label.field", null, h("span", null, "Новый пароль · от 4 символов"), pw), h("button.btn.btn-primary", { type: "submit" }, "Сбросить пароль")));
 }
 
 function settingsChannels(c) {
@@ -4250,27 +4414,72 @@ function settingsChannels(c) {
   ));
 }
 
-function settingsOnline(c) {
-  if (!can("mute") && !can("kick")) return;
-  const members = onlineMembers();
-  c.append(h("h3", null, `В сети — ${members.length}`));
-  const ul = h("div.admin-list");
-  for (const u of members) {
-    const isMe = u.id === S.me.id;
-    ul.append(
-      h(
-        "div.admin-row",
-        null,
-        avatar(u.nickname, 24),
-        h("span.name", null, u.nickname, u.voiceChannelId ? h("span.muted.small", null, "  🔊 " + ((channelById(u.voiceChannelId) || {}).name || "")) : null),
-        !isMe && can("mute") ? h("button.btn.btn-sm", { onclick: () => send("server-mute", { sessionId: u.id, value: !u.serverMuted }) }, u.serverMuted ? "Снять мьют" : "Мьют") : null,
-        !isMe && can("mute") && u.voiceChannelId ? h("button.btn.btn-sm", { onclick: () => send("disconnect-voice", { sessionId: u.id }) }, "Из голоса") : null,
-        !isMe && can("kick") ? h("button.btn.btn-sm.btn-danger", { onclick: () => send("kick", { sessionId: u.id }) }, "Выгнать") : null,
-        !isMe && can("kick") ? h("button.btn.btn-sm.btn-danger", { onclick: () => banDialog(u) }, "Бан") : null
-      )
-    );
-  }
-  c.append(ul);
+function deleteMemberDialog(nickname) {
+  const confirm = h("input.input", { autocomplete: "off", placeholder: nickname });
+  modal({
+    title: "Удалить аккаунт навсегда?",
+    body: [
+      h("p", null, "Аккаунт, роль и доступ будут удалены без возможности восстановления. Сообщения останутся, ник нельзя будет занять снова."),
+      h("label.field", null, h("span", null, "Введите ник для подтверждения · " + nickname), confirm),
+    ],
+    okText: "Удалить навсегда", danger: true,
+    init: (box) => {
+      const button = $(".modal-foot .btn-danger", box);
+      button.disabled = true;
+      confirm.oninput = () => { button.disabled = confirm.value !== nickname; };
+    },
+    onOk: () => confirm.value === nickname && send("member-delete", { name: nickname, text: confirm.value }),
+  });
+}
+
+function settingsMembers(c) {
+  const online = onlineMembers().filter(u => u.nickname !== S.bot);
+  const known = new Set(online.map(u => u.nickname.toLowerCase()));
+  const users = [...online, ...S.members.filter(m => !known.has(m.nickname.toLowerCase()) && m.nickname !== S.bot).map(m => ({ ...m, offline: true }))];
+  if (!can("kick")) users.splice(online.length);
+  const search = h("input.input.member-search", { type: "search", placeholder: "Поиск по нику", "aria-label": "Поиск по нику" });
+  const list = h("div.admin-list.member-directory");
+  const title = h("h3");
+  c.append(title, search, list);
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase();
+    const matches = users.filter(u => u.nickname.toLowerCase().includes(query));
+    for (const ban of $$(".ban-row", c)) ban.hidden = !ban.dataset.nick.includes(query);
+    title.textContent = "Участники · " + matches.length;
+    list.replaceChildren();
+    if (!matches.length) list.append(h("p.muted.small", null, "Участник не найден."));
+    for (const u of matches) {
+      const key = u.nickname.toLowerCase();
+      const me = key === S.me.nickname.toLowerCase();
+      const current = S.userRoles[key] || 0;
+      const role = S.roles.find(r => r.id === current);
+      const status = u.offline ? "Не в сети" : channelById(u.voiceChannelId)?.name || "В сети";
+      const head = h(me ? "div.admin-row" : "summary.admin-row", null,
+        avatar(u.nickname, 28), h("span.name", null, u.nickname, me ? " (вы)" : "", h("span.small.muted", null, status)),
+        role ? h("span.member-role", null, role.name) : null,
+        me ? null : h("span", { html: icon("chevron", 16) }));
+      if (me) { list.append(head); continue; }
+      const row = h("details.member-actions", null, head);
+      row.dataset.nick = key;
+      row.ontoggle = () => {
+        if (!row.open || row.children.length > 1) return;
+        const actions = h("div.member-controls");
+        if (can("admin") && S.roles.length) {
+          const options = [["0", "Без роли"], ...S.roles.map(r => [String(r.id), r.name])];
+          actions.append(h("label", null, "Роль", select(options, String(current), id => send("role-assign", { name: u.nickname, id: Number(id) }))));
+        }
+        if (!u.offline && can("mute")) {
+          actions.append(h("button.btn.btn-sm", { onclick: () => send("server-mute", { sessionId: u.id, value: !u.serverMuted }) }, u.serverMuted ? "Включить звук" : "Заглушить"));
+          if (u.voiceChannelId) actions.append(h("button.btn.btn-sm", { onclick: () => send("disconnect-voice", { sessionId: u.id }) }, "Из голоса"));
+        }
+        if (!u.offline && can("kick")) actions.append(h("button.btn.btn-sm", { onclick: () => send("kick", { sessionId: u.id }) }, "Выгнать"));
+        if (can("kick")) actions.append(h("button.btn.btn-sm", { onclick: () => banDialog(u) }, "Забанить"));
+        if (can("admin") && !u.admin) actions.append(h("button.btn.btn-sm.btn-danger", { onclick: () => deleteMemberDialog(u.nickname) }, "Удалить навсегда"));
+        row.append(actions);
+      };
+      list.append(row);
+    }
+  };
 }
 
 // ---------- баны ----------
@@ -4283,18 +4492,19 @@ function settingsBans(c) {
   c.append(h("h3", null, "Баны"));
   const list = S.bans || [];
   if (!list.length) {
-    c.append(h("p.muted.small", null, "Никто не забанен. Забанить можно из меню человека (клик по нику) или кнопкой «Бан» ниже."));
+    c.append(h("p.muted.small", null, "Заблокированных участников нет."));
     return;
   }
   const ul = h("div.admin-list");
   for (const b of list) {
     ul.append(
       h(
-        "div.admin-row",
-        null,
+        "div.admin-row.ban-row",
+        { "data-nick": b.nick.toLowerCase() },
         avatar(b.nick, 24),
         h("span.name", null, b.nick, h("span.muted.small", null, `  · забанил ${b.createdBy || "—"}, ${fmtFull(b.createdAt)}`)),
-        h("button.btn.btn-sm", { onclick: () => send("unban", { id: b.id }) }, "Разбанить")
+        h("button.btn.btn-sm", { onclick: () => send("unban", { id: b.id }) }, "Разбанить"),
+        can("admin") ? h("button.btn.btn-sm.btn-danger", { onclick: () => deleteMemberDialog(b.nick) }, "Удалить навсегда") : null
       )
     );
   }
@@ -4309,10 +4519,11 @@ function settingsAI(c) {
     send("ai-settings");
   }
   const st = S.aiSettings || { configured: false, enabled: true };
-  const key = h("input.input", { type: "password", placeholder: st.configured ? "Ключ сохранён — вставьте новый, чтобы заменить" : "Ключ API DeepSeek (sk-…)", autocomplete: "off" });
+  const key = h("input.input", { "aria-label": "Ключ API DeepSeek", type: "password", placeholder: st.configured ? "Ключ сохранён — вставьте новый, чтобы заменить" : "Ключ API DeepSeek (sk-…)", autocomplete: "off" });
   let enabled = st.enabled;
   c.append(
-    toggleRow("ИИ включён", st.configured ? "Ключ сохранён на сервере." : "Сначала вставьте ключ.", enabled, (v) => (enabled = v)),
+    h("h3", null, "Ответы в чате"),
+    toggleRow("Отвечать на @ai", st.configured ? "Ключ сохранён на сервере." : "Сначала вставьте ключ.", enabled, (v) => (enabled = v)),
     h(
       "div",
       { style: { display: "flex", gap: "8px", maxWidth: "560px", marginTop: "8px" } },
@@ -4329,9 +4540,9 @@ function settingsAI(c) {
     ["OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "google/gemini-2.5-flash", "openrouter.ai → Keys; подойдёт любая модель с картинками"],
     ["OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "platform.openai.com → API keys"],
   ];
-  const vUrl = h("input.input", { placeholder: "https://…/chat/completions", value: vis.url || presets[0][1], autocomplete: "off" });
-  const vModel = h("input.input", { placeholder: "модель", value: vis.model || presets[0][2], autocomplete: "off", style: { maxWidth: "240px" } });
-  const vKey = h("input.input", { type: "password", placeholder: vis.hasKey ? "Ключ сохранён — вставьте новый, чтобы заменить" : "Ключ API", autocomplete: "off" });
+  const vUrl = h("input.input", { "aria-label": "Адрес API", placeholder: "https://…/chat/completions", value: vis.url || presets[0][1], autocomplete: "off" });
+  const vModel = h("input.input", { "aria-label": "Модель", placeholder: "Модель", value: vis.model || presets[0][2], autocomplete: "off", style: { maxWidth: "240px" } });
+  const vKey = h("input.input", { "aria-label": "Ключ API для изображений", type: "password", placeholder: vis.hasKey ? "Ключ сохранён — вставьте новый, чтобы заменить" : "Ключ API", autocomplete: "off" });
   const hint = h("p.muted.small", { style: { margin: "4px 0 0" } }, (presets.find((p) => p[1] === vUrl.value) || [])[3] || "");
   const presetRow = h("div.ai-presets");
   const drawPresets = () => {
@@ -4354,7 +4565,7 @@ function settingsAI(c) {
   };
   drawPresets();
   c.append(
-    h("h3", { style: { marginTop: "28px" } }, "Картинки"),
+    h("h3", { style: { marginTop: "28px" } }, "Распознавание изображений"),
     presetRow,
     h("div", { style: { display: "flex", gap: "8px", maxWidth: "560px", marginTop: "8px" } }, vUrl, vModel),
     h(
@@ -4375,7 +4586,7 @@ function settingsAI(c) {
   const mem = S.aiMemory || [];
   c.append(h("h3", { style: { marginTop: "28px" } }, "Память"));
   if (!mem.length) {
-    c.append(h("p.muted", null, "Пока ничего не помнит."));
+    c.append(h("p.muted", null, "Сохранённых заметок нет."));
     return;
   }
   const byNick = new Map();
@@ -4490,7 +4701,7 @@ function settingsRoles(c) {
     (value) => send("channel-create-policy", { value })));
   const list = h("div.admin-list");
   for (const r of S.roles || []) {
-    const count = Object.values(S.userRoles || {}).filter((id) => id === r.id).length;
+    const count = S.members.filter(m => S.userRoles[m.nickname.toLowerCase()] === r.id).length;
     list.append(
       h(
         "div.admin-row",
@@ -4520,6 +4731,7 @@ function settingsRoles(c) {
     );
   }
   if ((S.roles || []).length) c.append(list);
+  c.append(h("h3", null, "Новая роль"));
   settingsRoleCreate(c);
 }
 
@@ -4583,15 +4795,11 @@ function inviteDead(inv) {
   return (inv.expiresAt && inv.expiresAt <= Date.now()) || (inv.maxUses > 0 && inv.people >= inv.maxUses);
 }
 
-function inviteMeta(inv) {
-  const parts = [];
-  if (inv.maxUses === 1) parts.push(inv.people ? "разовая, использована" : "разовая");
-  else if (inv.maxUses > 1) parts.push(`на ${inv.maxUses} чел., вошли ${inv.people}`);
-  else parts.push(`людей: ${inv.people}`);
-  if (inv.expiresAt) parts.push(inv.expiresAt <= Date.now() ? "истекла" : "до " + fmtFull(inv.expiresAt));
-  parts.push(`входов: ${inv.uses}`);
-  if (inv.createdBy) parts.push("создал " + inv.createdBy);
-  return parts.join(" · ");
+function inviteSummary(inv) {
+  if (inv.expiresAt && inv.expiresAt <= Date.now()) return "Срок истёк";
+  if (inv.maxUses && inv.people >= inv.maxUses) return "Все места заняты · " + inv.people + " из " + inv.maxUses;
+  const limit = inv.maxUses === 1 ? "На одного" : inv.maxUses ? "Вошли " + inv.people + " из " + inv.maxUses : "Многоразовое · вошли " + inv.people;
+  return limit + (inv.expiresAt ? " · до " + fmtFull(inv.expiresAt) : " · бессрочно");
 }
 
 function inviteLink(code) {
@@ -4621,147 +4829,179 @@ async function copyText(text, msg = "Ссылка скопирована — о�
   toast(msg, "ok");
 }
 
-function settingsAccess(c) {
-  if (!S.invitesRequested) {
-    S.invitesRequested = true;
-    send("invites");
-  }
+let inviteView = null;
 
+function createInviteDialog(info) {
+  const name = h("input.input", { maxlength: 40, placeholder: "Например, для команды" });
+  const limit = select([["1", "Один человек"], ["custom", "Указать количество"], ["0", "Без ограничений"]], "1");
+  const count = h("input.input", { type: "number", min: 2, max: 1000, required: true, value: "5", "aria-label": "Количество мест" });
+  count.hidden = true;
+  limit.onchange = () => {
+    count.hidden = limit.value !== "custom";
+    if (!count.hidden) count.select();
+  };
+  const ttl = select([["0", "Без срока"], ["3600", "1 час"], ["86400", "1 день"], ["604800", "7 дней"], ["2592000", "30 дней"]], "0");
+  modal({
+    title: "Новое приглашение",
+    body: [
+      h("label.field", null, h("span", null, "Название · необязательно"), name),
+      h("label.field", null, h("span", null, "Количество участников"), limit, count),
+      h("p.muted.small", null, "Повторный вход в тот же аккаунт не занимает ещё одно место."),
+      h("label.field", null, h("span", null, "Срок действия"), ttl),
+      !info.required ? h("p.info-box", null, "После создания первого приглашения новым участникам для входа понадобится ссылка.") : null,
+    ],
+    okText: "Создать приглашение",
+    onOk: () => {
+      if (limit.value === "custom" && !count.reportValidity()) return false;
+      const maxUses = limit.value === "custom" ? +count.value : +limit.value;
+      if (!send("invite-create", { name: name.value.trim(), maxUses, ttl: +ttl.value })) {
+        toast("Нет связи с сервером.", "error");
+        return false;
+      }
+      inviteView = null;
+      const search = $(".invite-search", settingsEl);
+      if (search) search.value = "";
+      $(".settings-content-scroll", settingsEl).scrollTop = 0;
+    },
+  });
+}
+
+function inviteLinkField(title, link) {
+  const input = h("input.input", { readonly: true, value: link, onclick: (event) => event.target.select() });
+  return h("div.invite-link", null,
+    h("label.field", null, h("span", null, title), input),
+    h("button.btn.btn-sm", { onclick: () => copyText(link, "Ссылка скопирована.") }, "Копировать"));
+}
+
+function inviteRow(inv, view) {
+  const dead = inviteDead(inv);
+  const title = inv.label || "Приглашение · " + inv.code.slice(-6);
+  const webLink = inviteLink(inv.code);
+  const details = h("div.invite-details");
+  const toggle = h("button.invite-heading", { type: "button" },
+    h("span", { html: icon("chevron", 16) }),
+    h("span.invite-text", null, h("strong", null, title), h("span.muted.small", null, inviteSummary(inv))));
+  const row = h("div.invite-row", null, h("div.invite-line", null, toggle,
+    dead ? null : h("button.btn.btn-sm", {
+      "aria-label": "Копировать ссылку · " + title,
+      onclick: () => {
+        if (inviteDead(inv)) return view.draw();
+        copyText(webLink, "Ссылка скопирована.");
+      },
+    }, "Копировать ссылку")), details);
+  const expand = (open) => {
+    toggle.setAttribute("aria-expanded", String(open));
+    details.hidden = !open;
+    details.replaceChildren();
+    if (!open) return;
+    const metadata = ["Создано " + fmtFull(inv.createdAt), inv.createdBy, "Входов: " + inv.uses];
+    if (dead) metadata.push("Участников: " + inv.people);
+    details.append(h("p.small.muted", null, metadata.filter(Boolean).join(" · ")));
+    if (!inv.expiresAt || inv.expiresAt > Date.now()) {
+      if (dead) details.append(h("p.small.muted", null, "Войти могут только те, кто уже использовал ссылку."));
+      details.append(inviteLinkField("Для браузера", webLink));
+      const desktop = S.desktopInvite && desktopInviteString(S.desktopInvite, inv.code);
+      if (desktop) details.append(inviteLinkField("Для приложения на ПК", desktop));
+      else if (S.desktopInvite) details.append(h("p.muted.small", null, "Для ссылки на ПК нужен сервер с HTTPS."));
+    }
+    details.append(h("button.btn.btn-sm.btn-danger", {
+      onclick: () => modal({
+        title: dead ? "Удалить из истории?" : "Отозвать приглашение?",
+        body: h("p", null, dead ? "Удалить запись «" + title + "»?" : "Ссылка «" + title + "» перестанет работать для новых участников. У вошедших доступ сохранится."),
+        okText: dead ? "Удалить" : "Отозвать",
+        danger: true,
+        onOk: () => send("invite-delete", { text: inv.code }),
+      }),
+    }, dead ? "Удалить из истории" : "Отозвать приглашение"));
+  };
+  expand(view.expanded.has(inv.code));
+  toggle.onclick = () => {
+    if (view.expanded.has(inv.code)) view.expanded.delete(inv.code);
+    else view.expanded.add(inv.code);
+    expand(view.expanded.has(inv.code));
+  };
+  return row;
+}
+
+function settingsAccess(c) {
+  if (!S.invitesRequested) S.invitesRequested = send("invites");
+  if (!S.desktopInviteRequested) S.desktopInviteRequested = send("desktop-invite");
   const info = S.invites;
   if (!info) {
     c.append(h("p.muted", null, "Загрузка…"));
     return;
   }
-  c.append(
-    h(
-      "div.info-box",
-      { style: { borderLeftColor: info.required ? "var(--success)" : "var(--warning)", marginBottom: "12px" } },
-      info.required
-        ? "Вход по приглашению."
-        : "Сервер открыт для входа.",
-      info.master ? h("div.small", { style: { marginTop: "6px" } }, "Также действует общий ключ из настроек сервера (SERVER_PASSWORD).") : null
-    )
-  );
-  const list = h("div.admin-list");
-  for (const inv of info.invites) {
-    const link = inviteLink(inv.code);
-    const dead = inviteDead(inv);
-    list.append(
-      h(
-        "div.admin-row" + (dead ? ".dead" : ""),
-        { style: { flexWrap: "wrap" } },
-        h("span", { html: icon("crown", 16), style: { color: "var(--brand)" } }),
-        h("span.name", null, h("b", null, inv.label || "Без названия"), h("span.muted.small", null, "  · " + inviteMeta(inv))),
-        h("input.input", { value: link, readonly: true, style: { flex: "1 1 260px", height: "30px", fontSize: "13px" }, onclick: (e) => e.target.select() }),
-        h("button.btn.btn-sm.btn-primary", { onclick: () => copyText(link) }, "Копировать"),
-        h("button.icon-btn.danger", {
-          html: icon("trash", 18),
-          title: "Отозвать ключ",
-          onclick: () =>
-            modal({
-              title: "Отозвать ключ",
-              body: h("p", null, `Ключ «${inv.label || "Без названия"}» перестанет принимать новых участников. У тех, кто уже вошёл, доступ сохранится.`),
-              okText: "Отозвать",
-              danger: true,
-              onOk: () => send("invite-delete", { text: inv.code }),
-            }),
-        })
-      )
-    );
+  const view = inviteView ??= { history: false, query: "", expanded: new Set(), limit: 12 };
+  const status = info.master ? "Вход по приглашению или ключу сервера" : info.required ? "Вход по приглашению" : "Вход открыт";
+  const create = h("button.btn.btn-primary", { onclick: () => createInviteDialog(info) }, "Создать приглашение");
+  c.append(h("div.invite-toolbar", null, h("span.muted", null, status), create));
+  if (!info.required && S.desktopInvite) {
+    const link = desktopInviteString(S.desktopInvite, "");
+    if (link) c.append(inviteLinkField("Для приложения на ПК", link));
   }
-  if (info.invites.length) c.append(list);
-  const label = h("input.input", { placeholder: "Название ключа (необязательно)", maxlength: 40 });
-  S.inviteKind = S.inviteKind || "1";
-  S.inviteTTL = S.inviteTTL || "0";
-  const kindSel = select([["1", "Разовая (на одного)"], ["0", "Многоразовая"]], S.inviteKind, (v) => (S.inviteKind = v));
-  const ttlSel = select([["0", "Без срока"], ["3600", "На 1 час"], ["86400", "На 1 день"], ["604800", "На 7 дней"], ["2592000", "На 30 дней"]], S.inviteTTL, (v) => (S.inviteTTL = v));
-  for (const x of [kindSel, ttlSel]) Object.assign(x.style, { width: "auto", flex: "0 0 auto" });
-  label.style.flex = "1 1 240px";
-  const create = () => {
-    const first = !info.required;
-    const go = () => {
-      send("invite-create", { name: label.value, maxUses: +S.inviteKind, ttl: +S.inviteTTL });
-      label.value = "";
-    };
-    if (!first) return go();
-    modal({
-      title: "Закрыть сервер ключом?",
-      body: [
-        h("p", null, "После создания первого ключа зайти можно будет только по ссылке-приглашению."),
-        h("p.muted.small", null, "Тем, кто сейчас в чате, ничего не будет, но при следующем входе им понадобится ссылка — разошлите её. Вы как админ входите без ключа."),
-      ],
-      okText: "Создать ключ",
-      onOk: go,
-    });
-  };
-  label.onkeydown = (e) => {
-    if (e.key === "Enter") create();
-  };
-  c.append(
-    h("div", { style: { display: "flex", gap: "8px", marginTop: "12px", maxWidth: "760px", flexWrap: "wrap" } }, label, kindSel, ttlSel, h("button.btn.btn-primary", { onclick: create }, "Создать ключ"))
-  );
-  settingsDesktopLink(c, info);
-}
-
-// строка-приглашение для десктоп-приложения: z228://host:port/?fp=<SPKI>&k=<ключ>&n=<название>
-function settingsDesktopLink(c, info) {
-  c.append(h("h3", null, "Ссылка для десктопа"));
-  if (!S.desktopInviteRequested) {
-    S.desktopInviteRequested = true;
-    send("desktop-invite");
-  }
-  const di = S.desktopInvite;
-  if (!di) {
-    c.append(h("p.muted", null, "Загрузка…"));
+  if (!info.invites.length) {
+    c.append(h("p.muted", null, "Приглашений пока нет."));
     return;
   }
-  let host = location.host;
-  if (location.protocol !== "https:") {
-    if (!di.httpsPort) {
-      c.append(h("p.info-box", { style: { borderLeftColor: "var(--danger)" } }, "Сервер работает без HTTPS — приложение к нему не подключится."));
-      return;
+  const search = h("input.input.invite-search", { type: "search", placeholder: "Поиск по названию или коду", "aria-label": "Поиск приглашений", value: view.query });
+  const active = h("button.stats-tab");
+  const archive = h("button.stats-tab");
+  const list = h("div.invite-list");
+  const tabs = h("div.stats-tabs", { role: "group", "aria-label": "Статус приглашений" }, active, archive);
+  const clear = h("button.btn.btn-link", { onclick: () => modal({
+    title: "Очистить историю приглашений?",
+    body: h("p", null, "Скрыть все заполненные и просроченные приглашения из списка? Действующие ссылки и доступ участников сохранятся."),
+    okText: "Очистить историю", danger: true,
+    onOk: () => send("invite-archive"),
+  }) }, "Очистить историю");
+  c.append(h("div.invite-toolbar", null, tabs, search), clear, list);
+  const invites = [...info.invites].reverse();
+  const draw = () => {
+    const query = view.query.trim().toLowerCase().split("#k=").pop();
+    const matches = invites.filter((inv) => !query || (inv.label || "").toLowerCase().includes(query) || inv.code.includes(query));
+    const current = matches.filter((inv) => !inviteDead(inv));
+    const past = matches.filter(inviteDead);
+    active.textContent = "Активные · " + current.length;
+    archive.textContent = "История · " + past.length;
+    for (const tab of [active, archive]) {
+      const selected = (tab === archive) === view.history;
+      tab.classList.toggle("sel", selected);
+      tab.setAttribute("aria-pressed", String(selected));
     }
-    host = location.hostname + ":" + di.httpsPort;
-  }
-  const opts = info.invites.filter((inv) => !inviteDead(inv)).map((inv) => [inv.code, inv.label || "Без названия"]);
-  if (!info.required) opts.unshift(["", "Без ключа (сервер открыт)"]);
-  if (!opts.length) {
-    c.append(h("p.muted", null, "Сначала создайте ключ-приглашение выше."));
-    return;
-  }
-  if (!opts.some(([v]) => v === S.desktopCode)) S.desktopCode = opts[0][0];
-  const out = h("input.input", { readonly: true, style: { flex: "1 1 320px", height: "30px", fontSize: "13px" }, onclick: (e) => e.target.select() });
-  const build = () => {
-    const q = new URLSearchParams();
-    if (di.spki) q.set("fp", di.spki);
-    if (S.desktopCode) q.set("k", S.desktopCode);
-    if (di.name) q.set("n", di.name);
-    out.value = `z228://${host}/?${q}`;
+    clear.hidden = !view.history || !past.length || !!query;
+    const rows = view.history ? past : current;
+    list.replaceChildren(...rows.slice(0, view.limit).map((inv) => inviteRow(inv, view)));
+    if (!rows.length) {
+      const empty = view.history ? "Здесь появятся использованные и истёкшие приглашения." : "Активных приглашений нет.";
+      list.append(h("p.muted", { role: "status" }, query ? "В этом списке ничего не найдено." : empty));
+    }
+    if (rows.length > view.limit) {
+      list.append(h("button.btn", { onclick: () => {
+        const firstNew = view.limit;
+        view.limit += 12;
+        draw();
+        $$(".invite-heading", list)[firstNew]?.focus({ preventScroll: true });
+      } }, "Показать ещё " + Math.min(12, rows.length - view.limit)));
+    }
   };
-  build();
-  const sel = select(opts, S.desktopCode, (v) => {
-    S.desktopCode = v;
-    build();
-  });
-  sel.style.maxWidth = "220px";
-  c.append(
-    h(
-      "div",
-      { style: { display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", maxWidth: "760px" } },
-      sel,
-      out,
-      h("button.btn.btn-sm.btn-primary", { onclick: () => copyText(out.value) }, "Копировать")
-    )
-  );
-  if (["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
-    c.append(h("p.muted.small", { style: { marginTop: "8px" } }, "⚠ Адрес localhost подойдёт только для этого ПК. Для друзей откройте админку по внешнему адресу или Radmin-IP."));
-  }
+  view.draw = draw;
+  active.onclick = archive.onclick = (event) => {
+    view.history = event.currentTarget === archive;
+    view.limit = 12;
+    draw();
+  };
+  search.oninput = () => {
+    view.query = search.value;
+    view.limit = 12;
+    draw();
+  };
+  draw();
 }
 
 function settingsDonate(c) {
   c.append(
     h("h2", null, "Поддержать проект"),
-    h("p.muted", null, "Если чат пригодился — можно закинуть на развитие :)"),
+    h("p.muted", null, "Отсканируйте QR-код в приложении банка."),
     h("img", { src: "/donate-qr.png", alt: "QR для доната", style: { width: "240px", borderRadius: "12px", background: "#fff", padding: "8px" } })
   );
 }
@@ -4833,12 +5073,16 @@ function statsPeriodTTL(p) {
   return { week: 7 * 86400, month: 30 * 86400 }[p] || 0;
 }
 
-function statsDialog() {
+function settingsStats(c) {
   let period = lsGet("z228.statsPeriod", "week");
   if (!STATS_PERIODS.some(([id]) => id === period)) period = "week";
   const tabs = h("div.stats-tabs");
-  const body = h("div.stats-body", null, h("p.muted", null, "Считаю…"));
-  const ask = () => send("voice-stats", { ttl: statsPeriodTTL(period) });
+  const body = h("div.stats-body", null, h("p.muted", null, "Загрузка статистики…"));
+  let requestedTTL;
+  const ask = () => {
+    requestedTTL = statsPeriodTTL(period);
+    send("voice-stats", { ttl: requestedTTL });
+  };
   const drawTabs = () => {
     tabs.innerHTML = "";
     for (const [id, label] of STATS_PERIODS)
@@ -4858,23 +5102,17 @@ function statsDialog() {
       );
   };
   drawTabs();
-  S.onVoiceStats = (m) => drawStats(body, m.stats);
-  const back = modal({ title: "Кто где сидел", body: [tabs, body], okText: "Закрыть", cancelText: null, onOk: () => (S.onVoiceStats = null) });
-  back.querySelector(".modal").classList.add("modal-wide");
-  // закрытие кликом мимо или Esc тоже снимает обработчик
-  new MutationObserver((_, obs) => {
-    if (!back.isConnected) {
-      S.onVoiceStats = null;
-      obs.disconnect();
-    }
-  }).observe(document.body, { childList: true });
+  S.onVoiceStats = (m) => {
+    if (m.ttl === requestedTTL) drawStats(body, m.stats);
+  };
+  c.append(tabs, body);
   ask();
 }
 
 function drawStats(body, st) {
   body.innerHTML = "";
-  if (!st || !st.users.length) {
-    body.append(h("div.stats-empty", null, h("div.stats-empty-emoji", null, "🦗"), h("p", null, "За этот период в голосовых никто не сидел.")));
+  if (!st?.users?.length) {
+    body.append(h("div.stats-empty", null, h("p", null, "За этот период звонков не было.")));
     return;
   }
   const top = st.users[0].ms || 1;
@@ -4885,7 +5123,7 @@ function drawStats(body, st) {
       null,
       h("div", null, h("b", null, fmtDur(st.totalMs)), h("span", null, "всего в голосовых")),
       h("div", null, h("b", null, String(st.users.length)), h("span", null, "человек")),
-      h("div", null, h("b", null, st.channels[0] ? st.channels[0].name : "—"), h("span", null, "самый живой канал"))
+      h("div", null, h("b", null, st.channels[0] ? st.channels[0].name : "—"), h("span", null, "самый активный канал"))
     ),
     h("h3.stats-h", null, "Люди")
   );
@@ -5086,12 +5324,40 @@ $("#loginInstall").onclick = showIPhoneInstall;
 
 function showLoginKey(show) {
   $("#loginPasswordField").hidden = !show;
-  $("#loginKeyToggle").hidden = show || S.loginStep !== "register" || !!S.password;
+  if (!show) keyInput.required = false;
+  $("#loginKeyToggle").hidden = show || S.loginStep === "nick";
+  $("#loginKeyToggle").textContent = S.password ? "Изменить ключ сервера" : "Ввести ключ сервера";
   $("#loginKeyToggle").setAttribute("aria-expanded", String(show));
 }
 $("#loginKeyToggle").onclick = () => {
   showLoginKey(true);
   $("#loginPassword").focus();
+};
+
+function serverKey(value) {
+  const raw = value.trim();
+  if (!/^(?:https?:\/\/|z228:\/\/|#k=)/i.test(raw)) return raw;
+  try {
+    const url = new URL(raw, location.href);
+    const params = url.protocol === "z228:" ? url.searchParams : new URLSearchParams(url.hash.slice(1));
+    return params.get("k")?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
+const keyInput = $("#loginPassword");
+const revealKey = $("#loginKeyReveal");
+function showServerKey(visible) {
+  keyInput.type = visible ? "text" : "password";
+  revealKey.setAttribute("aria-pressed", String(visible));
+  revealKey.setAttribute("aria-label", visible ? "Скрыть ключ" : "Показать ключ");
+}
+revealKey.innerHTML = icon("eye", 20);
+revealKey.onclick = () => showServerKey(keyInput.type === "password");
+keyInput.oninput = () => {
+  $("#loginError").hidden = true;
+  keyInput.removeAttribute("aria-invalid");
 };
 
 const revealPassword = $("#loginReveal");
@@ -5118,7 +5384,9 @@ function renderLoginMode() {
   $("#loginTitle").textContent = {
     nick: "Вход", register: "Регистрация", setup: "Теперь пароль обязателен", password: "Введите пароль",
   }[step];
-  $("#loginSubtitle").textContent = step === "setup" ? "Раньше вы входили без пароля. Придумайте его, чтобы войти в свой аккаунт." : "";
+  $("#loginSubtitle").textContent = step === "setup"
+    ? "Раньше вы входили без пароля. Придумайте его, чтобы войти в свой аккаунт."
+    : step === "nick" && S.password ? "Уже входили по этой ссылке? Введите прежний ник. Если вы здесь впервые, зарегистрируйтесь." : "";
   $("#loginBtn").textContent = {
     nick: "Продолжить", register: "Создать аккаунт", setup: "Сохранить и войти", password: "Войти",
   }[step];
@@ -5131,6 +5399,8 @@ $("#loginMode").onclick = () => {
   S.loginStep = S.loginStep === "nick" ? "register" : "nick";
   $("#loginAccountPassword").value = "";
   $("#loginError").hidden = true;
+  if (!$("#loginPasswordField").hidden) S.password = serverKey(keyInput.value);
+  showServerKey(false);
   showLoginKey(false);
   renderLoginMode();
   $("#loginNick").focus();
@@ -5138,13 +5408,20 @@ $("#loginMode").onclick = () => {
 };
 
 function showLogin(error, needPassword, needAccountPassword) {
+  if (settingsEl) closeSettings();
+  closeServerMenu();
+  lastPersonalSection = "voice";
+  lastServerSection = "";
   $("#app").hidden = true;
   $("#login").hidden = false;
   banner(null);
   $("#loginNick").value = S.nick || "";
   showLoginKey(!!needPassword);
   renderLoginMode();
-  $("#loginPassword").value = S.password || "";
+  showServerKey(false);
+  keyInput.value = S.password || "";
+  keyInput.required = !!needPassword;
+  keyInput.setAttribute("aria-invalid", String(!!needPassword && !!error));
   const err = $("#loginError");
   err.hidden = !error;
   err.textContent = error || "";
@@ -5153,7 +5430,10 @@ function showLogin(error, needPassword, needAccountPassword) {
   $("#loginInstall").hidden = !isIPhone || isHomeScreen();
   const focusPassword = needAccountPassword && !$("#loginAccountPassword").disabled;
   const field = focusPassword ? "#loginAccountPassword" : needPassword ? "#loginPassword" : "#loginNick";
-  if (!isIPhone) setTimeout(() => $(field).focus());
+  if (!isIPhone) setTimeout(() => {
+    $(field).focus();
+    if (field === "#loginPassword") keyInput.select();
+  });
 }
 
 $("#loginForm").addEventListener("submit", (e) => {
@@ -5173,7 +5453,18 @@ $("#loginForm").addEventListener("submit", (e) => {
     }
   }
   S.nick = nick;
-  S.password = $("#loginPassword").value;
+  if (!$("#loginPasswordField").hidden) {
+    const key = serverKey(keyInput.value);
+    if (!key && (keyInput.value.trim() || keyInput.required)) {
+      const error = $("#loginError");
+      error.textContent = keyInput.value.trim() ? "В ссылке нет ключа. Вставьте приглашение целиком или введите код." : "Введите ключ сервера или вставьте приглашение.";
+      error.hidden = false;
+      keyInput.focus();
+      return;
+    }
+    S.password = key;
+    keyInput.value = key;
+  }
   $("#loginError").hidden = true;
   $("#loginBtn").disabled = true;
   setTimeout(() => ($("#loginBtn").disabled = false), 1500);
@@ -5208,11 +5499,20 @@ function closeMobileSidebar() {
 }
 
 function setMobileDrawer(drawer) {
+  closeServerMenu();
   $("#app").classList.toggle("show-sidebar", drawer === "sidebar");
   $("#app").classList.toggle("show-members", drawer === "members");
   $("#mobileMenuBtn").setAttribute("aria-expanded", String(drawer === "sidebar"));
   syncMembersPanel();
   $("#drawerBackdrop").hidden = !drawer;
+}
+
+function closeServerMenu(restoreFocus = false) {
+  const menu = $("#serverMenu");
+  if (menu.hidden) return;
+  menu.hidden = true;
+  $("#serverHeader").setAttribute("aria-expanded", "false");
+  if (restoreFocus) $("#serverHeader").focus({ preventScroll: true });
 }
 
 function syncMembersPanel() {
@@ -5361,20 +5661,32 @@ function bindUi() {
     setMobileSearch(false);
   });
 
-  $("#serverHeader").onclick = (e) => {
+  const serverHeader = $("#serverHeader");
+  const serverMenu = $("#serverMenu");
+  serverMenu.addEventListener("click", (event) => {
+    if (event.target.closest("button")) closeServerMenu(true);
+  }, true);
+  serverHeader.onkeydown = (event) => {
+    if (event.target !== serverHeader || !["Enter", " ", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    if (serverMenu.hidden) serverHeader.click();
+    $("button", serverMenu)?.focus();
+  };
+  serverMenu.onkeydown = (event) => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const items = $$("button", serverMenu);
+    const offset = event.key === "ArrowDown" ? 1 : -1;
+    const next = (items.indexOf(document.activeElement) + offset + items.length) % items.length;
+    items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : next].focus();
+  };
+  serverHeader.onclick = (e) => {
     e.stopPropagation();
-    const m = $("#serverMenu");
-    if (!m.hidden) return (m.hidden = true);
-    m.innerHTML = "";
-    if (canManage()) {
-      m.append(
-        menuItem("Администрирование", () => openSettings(firstAdminTab()), { iconName: "crown" }),
-        h("div.menu-sep")
-      );
-    } else {
-      m.append(menuItem("Войти как админ", () => openSettings("admin"), { iconName: "crown" }));
-    }
-    m.append(
+    if (!serverMenu.hidden) return closeServerMenu();
+    closeLayer();
+    serverMenu.replaceChildren(
+      menuItem("Личные настройки", () => openSettings(), { iconName: "gear" }),
+      menuItem(canManage() ? "Настройки сервера" : "Войти как админ", () => openSettings(canManage() ? "server" : "admin"), { iconName: "crown" }),
       ...(S.installPrompt
         ? [
             menuItem("Установить приложение", async () => {
@@ -5385,15 +5697,14 @@ function bindUi() {
             }, { iconName: "download" }),
           ]
         : []),
-      menuItem("Статистика голоса", statsDialog, { iconName: "chart" }),
       ...(isIPhone && !isHomeScreen() ? [menuItem("Добавить на экран «Домой»", showIPhoneInstall, { iconName: "download" })] : []),
       ...(isDesktop || isIPhone ? [] : [menuItem("Приложение для Windows", desktopAppDialog, { iconName: "download" })]),
-      menuItem("Настройки", () => openSettings(), { iconName: "gear" }),
-      menuItem("Поддержать", () => openSettings("donate"), { iconName: "heart" }),
       h("div.menu-sep"),
-      menuItem("Выйти", logout, { danger: true, iconName: "logout" })
+      menuItem("Выйти из аккаунта", () => confirmSettingsExit(), { danger: true, iconName: "logout" })
     );
-    m.hidden = false;
+    serverMenu.style.top = serverHeader.offsetTop + serverHeader.offsetHeight + 6 + "px";
+    serverMenu.hidden = false;
+    serverHeader.setAttribute("aria-expanded", "true");
   };
 
   document.addEventListener("click", (e) => {
@@ -5401,17 +5712,29 @@ function bindUi() {
     if (code) copyText(code.textContent, "Код скопирован.");
     e.target.closest(".md-spoiler")?.classList.add("shown");
     if (!e.target.closest(".popover") && !(layerAnchor && layerAnchor.contains(e.target))) closeLayer();
-    if (!e.target.closest("#serverMenu")) $("#serverMenu").hidden = true;
+    if (!e.target.closest("#serverMenu")) closeServerMenu();
   });
 
   document.addEventListener("keydown", (e) => {
     if ($(".settings-confirm[open]")) return;
     if (e.key === "Escape") {
-      if (!$("#drawerBackdrop").hidden) setMobileDrawer("");
-      if ($("#searchPanel") && !document.querySelector(".modal-backdrop") && !$("#layer").children.length) closeSearch();
-      if (!$("#lightbox").hidden) closeLightbox();
-      else if ($("#layer").children.length) closeLayer();
-      else if (settingsEl && !document.querySelector(".modal-backdrop")) closeSettings();
+      if (!serverMenu.hidden) return closeServerMenu(true);
+      if (settingsEl && !document.querySelector(".modal-backdrop") && !$("#layer").children.length) {
+        const search = $(".settings-nav input[type=search]", settingsEl);
+        if (search.value) {
+          e.preventDefault();
+          search.value = "";
+          search.dispatchEvent(new Event("input"));
+          search.focus();
+        } else if (mobileLayout.matches && !settingsIndex) $(".settings-back", settingsEl).click();
+        else closeSettings();
+        return;
+      }
+      if (!$("#lightbox").hidden) return closeLightbox();
+      if ($("#layer").children.length) return closeLayer();
+      if (document.querySelector(".modal-backdrop")) return;
+      if (!$("#drawerBackdrop").hidden) return setMobileDrawer("");
+      if ($("#searchPanel")) closeSearch();
     }
     // в приложении с назначенной глобальной клавишей мьют/оглушение переключает приложение — иначе сработает дважды
     if (e.ctrlKey && e.shiftKey && e.code === "KeyM" && !desktopBinding("mute")) {
@@ -5520,21 +5843,21 @@ function bindUi() {
 
 // ключ из ссылки-приглашения вида https://сервер/#k=КЛЮЧ — запоминаем и убираем из адресной строки
 function readInviteFromUrl() {
-  const m = location.hash.match(/[#&]k=([A-Za-z0-9_-]{4,128})/);
-  if (!m) return false;
-  S.password = m[1];
-  lsSet("z228.password", S.password);
+  const key = new URLSearchParams(location.hash.slice(1)).get("k");
+  if (!key || !/^[A-Za-z0-9_-]{4,128}$/.test(key)) return false;
+  S.password = key;
   history.replaceState(null, "", location.pathname + location.search);
   return true;
 }
 readInviteFromUrl();
 // ссылку вставили в уже открытую вкладку — страница не перезагружается, меняется только #
 window.addEventListener("hashchange", () => {
-  if (!readInviteFromUrl() || S.ready) return;
-  showLoginKey(true);
-  $("#loginPassword").value = S.password;
+  if (S.ready || !readInviteFromUrl()) return;
+  renderLoginMode();
+  showLoginKey(false);
+  keyInput.value = S.password;
   $("#loginError").hidden = true;
-  if (S.nick) {
+  if (S.nick && S.loginStep !== "nick") {
     disconnect();
     connect();
   }

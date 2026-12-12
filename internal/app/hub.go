@@ -396,12 +396,13 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		return false
 	}
 	adminByToken := h.opts.AdminPassword != "" && hmac.Equal([]byte(m.AdminToken), []byte(h.adminToken(clientID, nick)))
-	if !adminByToken {
-		if banned, err := h.opts.Store.IsBanned(ctx, nick, clientID); err != nil || banned {
-			log.Printf("отказ входа (%s): %s забанен", s.ip, nick)
-			s.send("hello-rejected", map[string]any{"reason": "banned", "message": "Вы забанены на этом сервере."})
-			return false
-		}
+	banDevice := clientID
+	if adminByToken {
+		banDevice = ""
+	}
+	if banned, err := h.opts.Store.IsBanned(ctx, nick, banDevice); err != nil || banned {
+		s.send("hello-rejected", map[string]any{"reason": "banned", "message": "Вы забанены на этом сервере."})
+		return false
 	}
 	if !verified {
 		owner, err := h.opts.Store.AdmissionDevice(ctx, nick)
@@ -453,11 +454,15 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	if err != nil {
 		log.Printf("avatars: %v", err)
 	}
+	bannerColors, err := h.opts.Store.BannerColors(ctx)
+	if err != nil {
+		log.Printf("banner colors: %v", err)
+	}
 	seen, err := h.opts.Store.Seen(ctx, nick)
 	if err != nil {
 		log.Printf("members: %v", err)
 	}
-	members, _ := h.opts.Store.Members(ctx, 300)
+	members, _ := h.opts.Store.Members(ctx, -1)
 	dms, _ := h.opts.Store.DMsOf(ctx, nick)
 	h.channelBroadcastMu.Lock()
 	channels, voiceMetadata, err := h.channelState(ctx)
@@ -482,6 +487,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		"channelCreateRestricted": h.channelCreateRestricted.Load(),
 		"mediaToken":              s.mediaToken,
 		"avatars":                 avatars,
+		"bannerColors":            bannerColors,
 		"roles":                   roles,
 		"userRoles":               userRoles,
 		"members":                 members,
@@ -495,7 +501,9 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	h.channelBroadcastMu.Unlock()
 	log.Printf("+ %s", nick)
 	h.broadcastPresence()
-	h.broadcast("member", map[string]any{"member": seen}, s)
+	if seen.Nickname != "" {
+		h.broadcast("member", map[string]any{"member": seen}, s)
+	}
 	return true
 }
 
@@ -615,13 +623,15 @@ func (h *Hub) sessionsForNickLocked(nick string) []*session {
 }
 
 func (h *Hub) unregister(s *session) {
+	h.accountMu.RLock()
+	defer h.accountMu.RUnlock()
 	h.voiceMu.Lock()
 	h.mu.Lock()
 	removed := h.removeLocked(s)
 	h.mu.Unlock()
 	channelsChanged := h.leaveVoiceLocked(s)
 	h.voiceMu.Unlock()
-	if s.nickname != "" {
+	if removed && s.nickname != "" {
 		if seen, err := h.opts.Store.Seen(context.Background(), s.nickname); err == nil {
 			h.broadcast("member", map[string]any{"member": seen}, nil)
 		}
@@ -742,6 +752,8 @@ func (h *Hub) handle(s *session, m *inMsg) {
 	switch m.Type {
 	case "ping":
 		s.send("pong", map[string]any{"t": m.T})
+	case "account-password-change":
+		h.changeOwnPassword(s, m)
 	case "account-logout":
 		h.mu.Lock()
 		token := s.accountToken
@@ -847,6 +859,23 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		}
 		h.broadcastIn(msg.ChannelID, "message-update", map[string]any{"message": msg}, nil)
 
+	case "set-banner-color":
+		if !s.allow(1) {
+			s.sendError("Слишком часто, подождите немного.")
+			return
+		}
+		h.mu.Lock()
+		verified := h.sessions[s.id] == s && s.accountVerified
+		h.mu.Unlock()
+		if !verified || (m.Text != "" && !hexColor.MatchString(m.Text)) {
+			s.sendError("Не удалось изменить цвет фона.")
+			return
+		}
+		if err := st.SetBannerColor(ctx, s.nickname, m.Text); err != nil {
+			s.sendError("Не удалось сохранить цвет фона.")
+			return
+		}
+		h.broadcast("banner-color", map[string]any{"nickname": strings.ToLower(s.nickname), "color": m.Text}, nil)
 	case "set-avatar":
 		if !s.allow(2) {
 			s.sendError("Слишком часто, подождите немного.")
@@ -916,6 +945,10 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.handleMsgExtra(s, m)
 
 	case "voice-stats":
+		if !h.can(s, PermAdmin) {
+			s.sendError("Статистика доступна администраторам.")
+			return
+		}
 		h.sendVoiceStats(s, m.TTL)
 
 	case "dms":
@@ -1065,8 +1098,8 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		h.handleFolders(s, m)
 	case "channel-access", "channel-rename", "channel-delete", "channel-move", "kick", "disconnect-voice", "server-mute", "server-hum", "move-voice",
 		"account-password-set", "channel-create-policy",
-		"invites", "invite-create", "invite-delete", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "role-label-visibility", "backup-download",
-		"ban", "unban", "bans", "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":
+		"invites", "invite-create", "invite-delete", "invite-archive", "role-create", "role-delete", "role-move", "role-assign", "role-perms", "role-label-visibility", "backup-download",
+		"ban", "unban", "bans", "member-delete", "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":
 		if !h.can(s, cmdPerm[m.Type]) {
 			s.sendError("Недостаточно прав.")
 			return
@@ -1081,7 +1114,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 		case "account-password-set":
 			h.resetAccountPassword(s, m)
 			return
-		case "ban", "unban", "bans":
+		case "ban", "unban", "bans", "member-delete":
 			h.handleBans(s, m)
 			return
 		case "ai-settings", "ai-config", "ai-vision", "ai-memory", "ai-memory-delete":

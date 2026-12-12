@@ -73,7 +73,7 @@ func (h *Hub) voiceTouchLoop() {
 	}
 }
 
-// sendVoiceStats — «voice-stats» {ttl: за сколько секунд, 0 — за всё время}. Видят все участники.
+// sendVoiceStats — «voice-stats» {ttl: за сколько секунд, 0 — за всё время}.
 func (h *Hub) sendVoiceStats(s *session, ttl int64) {
 	now := time.Now().UnixMilli()
 	var since int64

@@ -155,6 +155,11 @@ func (s *Store) DeleteAccountSession(ctx context.Context, token string) error {
 }
 
 func (s *Store) SetAccountPassword(ctx context.Context, nick, password string) error {
+	return s.ChangeAccountPassword(ctx, nick, password, "")
+}
+
+// ChangeAccountPassword keeps only the session that requested the change.
+func (s *Store) ChangeAccountPassword(ctx context.Context, nick, password, keepToken string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -169,7 +174,7 @@ func (s *Store) SetAccountPassword(ctx context.Context, nick, password string) e
 	if count, _ := res.RowsAffected(); count == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM account_sessions WHERE nick_key=?`, key); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM account_sessions WHERE nick_key=? AND token_hash<>?`, key, tokenHash(keepToken)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO account_access(nick_key)
@@ -177,4 +182,36 @@ func (s *Store) SetAccountPassword(ctx context.Context, nick, password string) e
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) SetBannerColor(ctx context.Context, nick, color string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE accounts SET banner_color=? WHERE nick_key=?", color, strings.ToLower(nick))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) BannerColors(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT nick_key, banner_color FROM accounts WHERE banner_color<>''")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	colors := make(map[string]string)
+	for rows.Next() {
+		var nick, color string
+		if err := rows.Scan(&nick, &color); err != nil {
+			return nil, err
+		}
+		colors[nick] = color
+	}
+	return colors, rows.Err()
 }

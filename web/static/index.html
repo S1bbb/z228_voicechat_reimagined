@@ -44,10 +44,13 @@
           </div>
         </div>
         <button id="loginKeyToggle" class="login-key-toggle" type="button" aria-controls="loginPasswordField" aria-expanded="false">Ввести ключ сервера</button>
-        <label class="field" id="loginPasswordField" hidden>
-          <span>Ключ сервера</span>
-          <input id="loginPassword" type="password" autocomplete="off" placeholder="Пароль сервера или код приглашения" />
-        </label>
+        <div class="field" id="loginPasswordField" hidden>
+          <label class="label" for="loginPassword">Ключ сервера</label>
+          <div class="login-password">
+            <input id="loginPassword" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ссылка, код или пароль сервера" />
+            <button type="button" class="icon-btn" id="loginKeyReveal" aria-label="Показать ключ" aria-pressed="false"></button>
+          </div>
+        </div>
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Продолжить</button>
         <button id="loginMode" class="login-key-toggle" type="button">Зарегистрироваться</button>
@@ -61,7 +64,7 @@
     <div id="app" class="app" hidden>
       <button id="drawerBackdrop" class="drawer-backdrop" type="button" aria-label="Закрыть панель" tabindex="-1" hidden></button>
       <aside class="sidebar" id="sidebar">
-        <header class="server-header" id="serverHeader" tabindex="0">
+        <header class="server-header" id="serverHeader" tabindex="0" role="button" aria-controls="serverMenu" aria-expanded="false">
           <img src="/logo.png" class="server-logo" width="32" height="32" alt="" />
           <span class="server-title">
             <span id="serverName">ZALUPA228</span>

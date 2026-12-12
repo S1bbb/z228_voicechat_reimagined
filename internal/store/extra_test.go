@@ -103,7 +103,7 @@ func TestBansMembersDMsPerms(t *testing.T) {
 	if len(bans) != 1 || bans[0].Nick != "Коля" {
 		t.Fatalf("баны: %+v", bans)
 	}
-	_ = s.RemoveBan(ctx, bans[0].ID)
+	_, _ = s.RemoveBan(ctx, bans[0].ID)
 	if got, _ := s.IsBanned(ctx, "Коля", "client-k"); got {
 		t.Fatal("разбан не сработал")
 	}
@@ -158,5 +158,25 @@ func TestMigrateTwice(t *testing.T) {
 			t.Fatalf("открытие %d: %v", i, err)
 		}
 		s.Close()
+	}
+}
+
+func TestBannerColor(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	if _, err := st.Seen(ctx, "Демо"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAccountPassword(ctx, "Демо", "test-hash"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"#1122aa", ""} {
+		if err := st.SetBannerColor(ctx, "Демо", value); err != nil {
+			t.Fatal(err)
+		}
+		colors, err := st.BannerColors(ctx)
+		if err != nil || colors["демо"] != value {
+			t.Fatalf("colors: %v %v", colors, err)
+		}
 	}
 }

@@ -38,6 +38,9 @@ func verifyAccountPassword(password, stored string) bool {
 
 func (h *Hub) registrationPassword(ctx context.Context, s *session, nick, password string) (string, string) {
 	st := h.opts.Store
+	if retired, err := st.Retired(ctx, nick); err != nil || retired {
+		return "", "Этот ник недоступен. Выберите другой."
+	}
 	_, accountErr := st.Account(ctx, nick)
 	_, known, memberErr := st.MemberNick(ctx, nick)
 	roleID, _, roleErr := st.ChannelRole(ctx, nick)
@@ -104,6 +107,47 @@ func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, tok
 	return account.Nick, "", true, ""
 }
 
+func (h *Hub) changeOwnPassword(s *session, m *inMsg) {
+	if !s.allow(3) || h.guard.blocked(s.ip) {
+		s.sendError("Слишком много попыток. Попробуйте позже.")
+		return
+	}
+	if !validAccountPassword(m.AccountPassword) || m.Password == m.AccountPassword {
+		s.sendError("Придумайте другой пароль от 4 символов, не более 256 байт.")
+		return
+	}
+	h.accountMu.Lock()
+	defer h.accountMu.Unlock()
+	ctx := context.Background()
+	h.mu.Lock()
+	verified := h.sessions[s.id] == s && s.accountVerified
+	h.mu.Unlock()
+	if !verified {
+		s.sendError("Войдите в аккаунт заново.")
+		return
+	}
+	_, _, authenticated, message := h.accountLogin(ctx, s, &inMsg{Nickname: s.nickname, AccountPassword: m.Password})
+	if message != "" {
+		s.sendError(message)
+		return
+	}
+	if !authenticated {
+		s.sendError("Войдите в аккаунт заново.")
+		return
+	}
+	hash, message := h.newPasswordHash(s, m.AccountPassword)
+	if message != "" {
+		s.sendError(message)
+		return
+	}
+	if err := h.opts.Store.ChangeAccountPassword(ctx, s.nickname, hash, s.accountToken); err != nil {
+		s.sendError("Не удалось сменить пароль.")
+		return
+	}
+	h.endPasswordSessions(s.nickname, s)
+	s.send("account-password-changed", nil)
+}
+
 func (h *Hub) resetAccountPassword(s *session, m *inMsg) {
 	nick, ok := normalizeNick(m.Name)
 	if !ok || !validAccountPassword(m.AccountPassword) || !s.allow(3) {
@@ -125,13 +169,22 @@ func (h *Hub) resetAccountPassword(s *session, m *inMsg) {
 		return
 	}
 	s.send("account-password-saved", map[string]any{"name": nick})
+	h.endPasswordSessions(nick, nil)
+}
+
+func (h *Hub) endPasswordSessions(nick string, keep *session) {
 	h.mu.Lock()
 	targets := h.sessionsForNickLocked(nick)
 	for _, target := range targets {
-		target.accountVerified = false
+		if target != keep {
+			target.accountVerified = false
+		}
 	}
 	h.mu.Unlock()
 	for _, target := range targets {
+		if target == keep {
+			continue
+		}
 		target.send("kicked", map[string]any{"reason": "account", "message": "Пароль аккаунта изменён. Войдите снова."})
 		target.closeAfterFlush()
 	}

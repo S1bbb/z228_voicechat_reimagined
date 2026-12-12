@@ -123,7 +123,7 @@ func (h *Hub) checkKey(ctx context.Context, key, clientID, nick string, verified
 	case store.InviteExpired:
 		return "", "Срок действия ключа истёк. Попросите у админа новую ссылку."
 	case store.InviteUsedUp:
-		return "", "Это разовая ссылка, и по ней уже вошёл другой человек. Попросите у админа свою."
+		return "", "Все места по ссылке заняты. Уже входили? Войдите в свой аккаунт. Для нового аккаунта нужна другая ссылка."
 	}
 	return "", msgBadKey
 }
@@ -171,6 +171,11 @@ func (h *Hub) handleInvites(s *session, m *inMsg) {
 			return
 		}
 		log.Printf("%s создал ключ доступа %q", s.nickname, label)
+	case "invite-archive":
+		if err := h.opts.Store.ArchiveInvites(ctx); err != nil {
+			s.sendError("Не удалось очистить историю.")
+			return
+		}
 	case "invite-delete":
 		code := strings.ToLower(strings.TrimSpace(m.Text))
 		if err := h.opts.Store.DeleteInvite(ctx, code); err != nil {
@@ -182,7 +187,7 @@ func (h *Hub) handleInvites(s *session, m *inMsg) {
 	h.sendInvites(s)
 }
 
-var roleColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // handleRoles — роли: создание, удаление, порядок, назначение (одна роль на ник).
 func (h *Hub) handleRoles(s *session, m *inMsg) {
@@ -196,7 +201,7 @@ func (h *Hub) handleRoles(s *session, m *inMsg) {
 			name = string(r[:32])
 		}
 		color := strings.TrimSpace(m.Text)
-		if !roleColor.MatchString(color) {
+		if !hexColor.MatchString(color) {
 			color = "#99aab5"
 		}
 		if name == "" {
@@ -227,6 +232,16 @@ func (h *Hub) handleRoles(s *session, m *inMsg) {
 		nick, ok := normalizeNick(m.Name)
 		if !ok {
 			s.sendError("Некорректный ник.")
+			return
+		}
+		h.accountMu.RLock()
+		defer h.accountMu.RUnlock()
+		if _, known, e := st.MemberNick(ctx, nick); e != nil || !known {
+			s.sendError("Участник не найден.")
+			return
+		}
+		if banned, e := st.IsBanned(ctx, nick, ""); e != nil || banned {
+			s.sendError("Участник недоступен.")
 			return
 		}
 		err = st.AssignRole(ctx, nick, m.ID)
