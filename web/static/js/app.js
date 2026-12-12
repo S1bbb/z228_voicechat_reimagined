@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
 
 const savedSettings = lsGet("z228.settings", {}) || {};
 const S = {
-  registering: false,
+  loginStep: "nick",
   settings: { ...DEFAULT_SETTINGS, ...savedSettings, design: document.documentElement.dataset.design || DEFAULT_SETTINGS.design },
   accountToken: lsGet("z228.accountToken", ""),
   clientId: lsGet("z228.clientId", "") || randomId(16),
@@ -203,7 +203,8 @@ function connect() {
   ws.onopen = () => {
     ws.send(JSON.stringify({
       type: "hello", nickname: S.nick, clientId: S.clientId, password: S.password, adminToken: S.adminToken,
-      accountPassword: $("#loginAccountPassword").value, accountToken: S.accountToken, registerAccount: S.registering,
+      accountPassword: S.loginStep === "nick" ? "" : $("#loginAccountPassword").value,
+      accountToken: S.accountToken, registerAccount: S.loginStep === "register", setupPassword: S.loginStep === "setup",
     }));
   };
   ws.onmessage = (e) => {
@@ -261,6 +262,13 @@ function onMessage(m) {
       return onReady(m);
     case "hello-rejected":
       disconnect();
+      if (m.reason === "enter-password" || m.reason === "setup-password") {
+        clearAccountSession();
+        S.loginStep = m.reason === "setup-password" ? "setup" : "password";
+        showLogin("", false, true);
+        return;
+      }
+      if (m.reason === "unknown-account" || m.reason === "device" || m.reason === "nickname") S.loginStep = "nick";
       if (m.reason === "account") clearAccountSession();
       if (m.reason === "key" || m.reason === "password" || m.reason === "banned") {
         S.password = "";
@@ -273,7 +281,10 @@ function onMessage(m) {
       showLogin("Вы открыли чат в другой вкладке. Здесь сессия закрыта.");
       return;
     case "kicked":
-      if (m.reason === "account") clearAccountSession();
+      if (m.reason === "account") {
+        clearAccountSession();
+        S.loginStep = "password";
+      }
       disconnect();
       if (m.reason === "key" || m.reason === "banned") {
         S.password = "";
@@ -401,13 +412,6 @@ function onMessage(m) {
       toast(`Пароль обновлён · ${m.name}`, "ok");
       if (settingsSection === "adm-accounts") renderSettings();
       return;
-    case "account-password-created":
-      S.accountToken = m.accountToken;
-      lsSet("z228.accountToken", S.accountToken);
-      S.canSetAccountPassword = false;
-      if (settingsSection === "profile") renderSettings();
-      toast("Пароль сохранён. Теперь можно входить по нику и паролю.", "ok");
-      return;
     case "roles":
       S.roles = m.roles || [];
       S.userRoles = m.userRoles || {};
@@ -492,8 +496,7 @@ function onMessage(m) {
 }
 
 function onReady(m) {
-  S.registering = false;
-  S.canSetAccountPassword = !!m.canSetAccountPassword;
+  S.loginStep = "nick";
   S.accountToken = m.accountToken || "";
   lsSet("z228.accountToken", S.accountToken);
   $("#loginAccountPassword").value = "";
@@ -3863,19 +3866,6 @@ function settingsProfile(c) {
     status,
     input
   );
-  if (S.canSetAccountPassword) {
-    const password = h("input", { type: "password", required: true, minlength: 10, maxlength: 256, autocomplete: "new-password" });
-    c.append(
-      h("h3", null, "Пароль аккаунта"),
-      h("p.muted", null, "После установки пароля можно входить с других устройств по нику и паролю."),
-      h("form.feature-account-form", { onsubmit: (event) => {
-        event.preventDefault();
-        if (send("account-password-create", { accountPassword: password.value })) password.value = "";
-      } },
-      h("label.field", null, h("span", null, "Пароль от 10 символов"), password),
-      h("button.btn.btn-primary", { type: "submit" }, "Задать пароль"))
-    );
-  }
 }
 
 /** Квадратная обрезка до 256px; анимированные GIF небольшого размера оставляем как есть. */
@@ -5096,7 +5086,7 @@ $("#loginInstall").onclick = showIPhoneInstall;
 
 function showLoginKey(show) {
   $("#loginPasswordField").hidden = !show;
-  $("#loginKeyToggle").hidden = show;
+  $("#loginKeyToggle").hidden = show || S.loginStep !== "register" || !!S.password;
   $("#loginKeyToggle").setAttribute("aria-expanded", String(show));
 }
 $("#loginKeyToggle").onclick = () => {
@@ -5104,26 +5094,47 @@ $("#loginKeyToggle").onclick = () => {
   $("#loginPassword").focus();
 };
 
+const revealPassword = $("#loginReveal");
+revealPassword.innerHTML = icon("eye", 20);
+function showAccountPassword(visible) {
+  $("#loginAccountPassword").type = visible ? "text" : "password";
+  revealPassword.setAttribute("aria-pressed", String(visible));
+  revealPassword.title = visible ? "Скрыть пароль" : "Показать пароль";
+}
+revealPassword.onclick = () => showAccountPassword($("#loginAccountPassword").type === "password");
+
 function renderLoginMode() {
+  showAccountPassword(false);
+  const step = S.loginStep;
+  const creating = step === "setup" || step === "register";
+  const locked = step === "setup" || step === "password";
   const password = $("#loginAccountPassword");
-  password.autocomplete = S.registering ? "new-password" : "current-password";
-  password.placeholder = S.registering ? "Необязательно, от 10 символов" : "Если задан";
-  $("#loginTitle").textContent = S.registering ? "Регистрация" : S.nick ? "С возвращением!" : "Добро пожаловать!";
-  $("#loginSubtitle").textContent = S.registering
-    ? "Выберите свободный ник. Пароль защитит ник и позволит входить с других устройств."
-    : "Введите ник и пароль аккаунта, если он задан.";
-  $("#loginBtn").textContent = S.registering ? "Создать аккаунт" : "Войти";
-  $("#loginMode").textContent = S.registering ? "Уже есть аккаунт? Войти" : "Зарегистрироваться";
+  $("#loginNick").readOnly = locked;
+  password.disabled = step === "nick";
+  $("#loginAccountField").hidden = password.disabled;
+  password.required = !password.disabled;
+  password.autocomplete = creating ? "new-password" : "current-password";
+  $("#loginPasswordLabel").textContent = creating ? "Новый пароль · от 10 символов" : "Пароль";
+  $("#loginTitle").textContent = {
+    nick: "Вход", register: "Регистрация", setup: "Теперь пароль обязателен", password: "Введите пароль",
+  }[step];
+  $("#loginSubtitle").textContent = step === "setup" ? "Раньше вы входили без пароля. Придумайте его, чтобы войти в свой аккаунт." : "";
+  $("#loginBtn").textContent = {
+    nick: "Продолжить", register: "Создать аккаунт", setup: "Сохранить и войти", password: "Войти",
+  }[step];
+  $("#loginMode").textContent = locked ? "Сменить ник" : creating ? "Уже есть аккаунт? Войти" : "Зарегистрироваться";
+  $("#loginBtn").disabled = false;
 }
 
 $("#loginMode").onclick = () => {
   disconnect();
-  S.registering = !S.registering;
+  S.loginStep = S.loginStep === "nick" ? "register" : "nick";
   $("#loginAccountPassword").value = "";
   $("#loginError").hidden = true;
-  $("#loginBtn").disabled = false;
+  showLoginKey(false);
   renderLoginMode();
   $("#loginNick").focus();
+  $("#loginNick").select();
 };
 
 function showLogin(error, needPassword, needAccountPassword) {
@@ -5131,8 +5142,8 @@ function showLogin(error, needPassword, needAccountPassword) {
   $("#login").hidden = false;
   banner(null);
   $("#loginNick").value = S.nick || "";
+  showLoginKey(!!needPassword);
   renderLoginMode();
-  showLoginKey(needPassword || !!S.password);
   $("#loginPassword").value = S.password || "";
   const err = $("#loginError");
   err.hidden = !error;
@@ -5140,13 +5151,27 @@ function showLogin(error, needPassword, needAccountPassword) {
   $("#loginHint").textContent = window.isSecureContext ? "" : "Чтобы пользоваться микрофоном, откройте чат по HTTPS.";
   $("#loginApp").hidden = isDesktop || isIPhone;
   $("#loginInstall").hidden = !isIPhone || isHomeScreen();
-  if (!isIPhone) setTimeout(() => (needAccountPassword ? $("#loginAccountPassword") : needPassword ? $("#loginPassword") : $("#loginNick")).focus());
+  const focusPassword = needAccountPassword && !$("#loginAccountPassword").disabled;
+  const field = focusPassword ? "#loginAccountPassword" : needPassword ? "#loginPassword" : "#loginNick";
+  if (!isIPhone) setTimeout(() => $(field).focus());
 }
 
 $("#loginForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const nick = $("#loginNick").value.trim();
   if (!nick) return;
+  const password = $("#loginAccountPassword");
+  if (S.loginStep === "register" || S.loginStep === "setup") {
+    const value = password.value;
+    const tooLong = new TextEncoder().encode(value).length > 256;
+    if (!value.trim() || Array.from(value).length < 10 || tooLong) {
+      const error = $("#loginError");
+      error.textContent = tooLong ? "Пароль слишком длинный. Максимум 256 байт." : "Придумайте пароль из 10 или более символов.";
+      error.hidden = false;
+      password.focus();
+      return;
+    }
+  }
   S.nick = nick;
   S.password = $("#loginPassword").value;
   $("#loginError").hidden = true;

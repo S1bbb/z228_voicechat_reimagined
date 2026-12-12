@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,6 +12,8 @@ import (
 	"golang.org/x/crypto/argon2"
 	"zalupa228local/internal/store"
 )
+
+const passwordPrompt = "Введите пароль аккаунта."
 
 const accountSessionTTL = 30 * 24 * time.Hour
 
@@ -46,9 +47,10 @@ func (h *Hub) registrationPassword(ctx context.Context, s *session, nick, passwo
 	if accountErr == nil || known || roleID != 0 {
 		return "", "Этот ник уже используется. Войдите под ним или выберите другой."
 	}
-	if password == "" {
-		return "", ""
-	}
+	return h.newPasswordHash(s, password)
+}
+
+func (h *Hub) newPasswordHash(s *session, password string) (string, string) {
 	if !validAccountPassword(password) {
 		return "", "Пароль должен содержать от 10 символов, не более 256 байт."
 	}
@@ -64,7 +66,7 @@ func (h *Hub) registrationPassword(ctx context.Context, s *session, nick, passwo
 	}
 }
 
-// A legacy nickname can still sign in, but only a verified account activates its role.
+// Missing accounts require a separate, device-bound first-password step.
 func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, token string, verified bool, message string) {
 	nick, ok := normalizeNick(m.Nickname)
 	if !ok {
@@ -80,8 +82,11 @@ func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, tok
 	if real, err := h.opts.Store.AccountSession(ctx, m.AccountToken); err == nil && strings.EqualFold(real, account.Nick) {
 		return account.Nick, m.AccountToken, true, ""
 	}
+	if m.AccountPassword == "" {
+		return "", "", false, passwordPrompt
+	}
 	if !validAccountPassword(m.AccountPassword) {
-		return "", "", false, "Введите пароль аккаунта."
+		return "", "", false, "Неверный пароль аккаунта."
 	}
 	if h.guard.blocked(s.ip) {
 		return "", "", false, "Слишком много попыток входа. Попробуйте через 15 минут."
@@ -97,48 +102,6 @@ func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, tok
 		return "", "", false, "Неверный пароль аккаунта."
 	}
 	return account.Nick, "", true, ""
-}
-
-func (h *Hub) createOwnPassword(s *session, password string) {
-	if !validAccountPassword(password) || !s.allow(3) {
-		s.sendError("Укажите пароль от 10 символов, не более 256 байт.")
-		return
-	}
-	select {
-	case h.passwordSlots <- struct{}{}:
-		defer func() { <-h.passwordSlots }()
-	default:
-		s.sendError("Сервер занят проверкой паролей. Попробуйте ещё раз.")
-		return
-	}
-	hash := hashAccountPassword(password)
-	h.accountMu.Lock()
-	defer h.accountMu.Unlock()
-	ctx := context.Background()
-	st := h.opts.Store
-	owner, err := st.AdmissionDevice(ctx, s.nickname)
-	if err != nil {
-		s.sendError("Не удалось проверить доступ к аккаунту.")
-		return
-	}
-	h.mu.Lock()
-	if h.sessions[s.id] != s || s.accountVerified || owner != s.clientID {
-		h.mu.Unlock()
-		s.sendError("Задать первый пароль можно с устройства, на котором вы приняли приглашение.")
-		return
-	}
-	token := randomHex(32)
-	if err := st.CreatePasswordAccount(ctx, s.nickname, hash, token, time.Now().Add(accountSessionTTL), true, "", ""); err != nil {
-		h.mu.Unlock()
-		log.Printf("set own account password: %v", err)
-		s.sendError("Не удалось задать пароль аккаунта.")
-		return
-	}
-	s.accountVerified = true
-	s.accountToken = token
-	h.mu.Unlock()
-	s.send("account-password-created", map[string]any{"accountToken": token})
-	h.broadcastChannels()
 }
 
 func (h *Hub) resetAccountPassword(s *session, m *inMsg) {

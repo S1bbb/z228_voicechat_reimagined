@@ -5,6 +5,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
@@ -74,7 +75,7 @@ func dial(url, nick string) *client {
 			}
 		}
 	}()
-	c.send(map[string]any{"type": "hello", "nickname": nick, "clientId": "smoke-" + nick + "-0000", "password": accessKey})
+	c.send(map[string]any{"type": "hello", "registerAccount": true, "accountPassword": rand.Text(), "nickname": nick, "clientId": "smoke-" + nick + "-0000", "password": accessKey})
 	m := c.wait("ready")
 	c.id = m["sessionId"].(string)
 	return c
@@ -177,8 +178,9 @@ func main() {
 	flag.StringVar(&accessKey, "key", "", "ключ доступа, если сервер закрыт")
 	flag.Parse()
 
-	a := dial(*url, "smokeA")
-	b := dial(*url, "smokeB")
+	suffix := rand.Text()[:8]
+	a := dial(*url, "smokeA"+suffix)
+	b := dial(*url, "smokeB"+suffix)
 	fmt.Println("✓ оба клиента вошли")
 
 	a.send(map[string]any{"type": "history", "channelId": 1})

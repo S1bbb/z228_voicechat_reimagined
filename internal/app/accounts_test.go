@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"zalupa228local/internal/store"
@@ -27,12 +28,17 @@ func TestSelfRegistrationProtectsExistingNicknames(t *testing.T) {
 	if _, err := st.Seen(ctx, "АЛИСА"); err != nil {
 		t.Fatal(err)
 	}
-	if !h.register(device(), &inMsg{Nickname: "Боб", ClientID: "guest-device", Password: "test-key", RegisterAccount: true}) {
-		t.Fatal("registration without a password was rejected")
+	if h.register(device(), &inMsg{Nickname: "Боб", ClientID: "guest-device", Password: "test-key", RegisterAccount: true}) {
+		t.Fatal("registration without a password succeeded")
 	}
 	hello.Password = "test-key"
 	if h.register(device(), &hello) {
 		t.Fatal("registration could claim a legacy nickname")
+	}
+	legacy := hello
+	legacy.RegisterAccount, legacy.SetupPassword = false, true
+	if h.register(device(), &legacy) {
+		t.Fatal("an invite alone claimed a legacy nickname with no device binding")
 	}
 	hello.Nickname, hello.Password = "Ева", ""
 	if h.register(device(), &hello) {
@@ -52,7 +58,17 @@ func TestSelfRegistrationProtectsExistingNicknames(t *testing.T) {
 		t.Fatal("a registered account could not return on a second device")
 	}
 	hello.ClientID, hello.AccountPassword = "test-device-three", ""
-	if h.register(device(), &hello) {
+	prompt := device()
+	if h.register(prompt, &hello) {
 		t.Fatal("an unauthenticated device signed in under a protected nickname")
+	}
+	if msg := string(<-prompt.out); !strings.Contains(msg, "enter-password") {
+		t.Fatalf("missing password prompt: %s", msg)
+	}
+	hello.ClientID, hello.AccountToken = "test-device-one", first.accountToken
+	h.unregister(first)
+	resumed := device()
+	if !h.register(resumed, &hello) || !resumed.accountVerified || resumed.accountToken != hello.AccountToken {
+		t.Fatal("a valid saved session required another password")
 	}
 }

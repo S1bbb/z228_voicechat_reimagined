@@ -30,23 +30,26 @@
       <form id="loginForm" class="login-card">
         <img src="/logo.png" class="login-logo" width="80" height="80" alt="" />
         <div class="login-brand">ZALUPA228</div>
-        <h1 id="loginTitle">С возвращением!</h1>
-        <p class="muted" id="loginSubtitle">Как тебя называть?</p>
+        <h1 id="loginTitle">Вход</h1>
+        <p class="muted" id="loginSubtitle"></p>
         <label class="field">
           <span>Ник</span>
           <input id="loginNick" name="username" maxlength="32" autocomplete="username" required />
         </label>
-        <label class="field" id="loginAccountField">
-          <span>Пароль аккаунта</span>
-          <input id="loginAccountPassword" name="password" type="password" maxlength="256" autocomplete="current-password" placeholder="Если задан" />
-        </label>
+        <div class="field" id="loginAccountField" hidden>
+          <label class="label" id="loginPasswordLabel" for="loginAccountPassword">Пароль</label>
+          <div class="login-password">
+            <input id="loginAccountPassword" name="password" type="password" maxlength="256" autocomplete="current-password" disabled />
+            <button type="button" class="icon-btn" id="loginReveal" aria-label="Показать пароль" aria-pressed="false"></button>
+          </div>
+        </div>
         <button id="loginKeyToggle" class="login-key-toggle" type="button" aria-controls="loginPasswordField" aria-expanded="false">Ввести ключ сервера</button>
         <label class="field" id="loginPasswordField" hidden>
           <span>Ключ сервера</span>
           <input id="loginPassword" type="password" autocomplete="off" placeholder="Пароль сервера или код приглашения" />
         </label>
         <p id="loginError" class="form-error" role="alert" hidden></p>
-        <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Войти</button>
+        <button class="btn btn-primary btn-block" id="loginBtn" type="submit">Продолжить</button>
         <button id="loginMode" class="login-key-toggle" type="button">Зарегистрироваться</button>
         <p class="muted small" id="loginHint"></p>
         <button class="login-app small login-mode" id="loginInstall" type="button" hidden>Добавить на экран «Домой»</button>
