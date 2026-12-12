@@ -4186,7 +4186,7 @@ function settingsAdmin(c) {
 
 function settingsAccounts(c) {
   const nick = h("input", { maxlength: 32, autocomplete: "off", required: true, list: "accountMembers" });
-  const pw = h("input", { type: "password", minlength: 10, maxlength: 256, autocomplete: "new-password", required: true });
+  const pw = h("input", { type: "password", minlength: 4, maxlength: 256, autocomplete: "new-password", required: true });
   c.append(h("form.feature-account-form", {
     onsubmit: (e) => {
       e.preventDefault();
@@ -5114,7 +5114,7 @@ function renderLoginMode() {
   $("#loginAccountField").hidden = password.disabled;
   password.required = !password.disabled;
   password.autocomplete = creating ? "new-password" : "current-password";
-  $("#loginPasswordLabel").textContent = creating ? "Новый пароль · от 10 символов" : "Пароль";
+  $("#loginPasswordLabel").textContent = creating ? "Новый пароль · от 4 символов" : "Пароль";
   $("#loginTitle").textContent = {
     nick: "Вход", register: "Регистрация", setup: "Теперь пароль обязателен", password: "Введите пароль",
   }[step];
@@ -5164,9 +5164,9 @@ $("#loginForm").addEventListener("submit", (e) => {
   if (S.loginStep === "register" || S.loginStep === "setup") {
     const value = password.value;
     const tooLong = new TextEncoder().encode(value).length > 256;
-    if (!value.trim() || Array.from(value).length < 10 || tooLong) {
+    if (!value.trim() || Array.from(value).length < 4 || tooLong) {
       const error = $("#loginError");
-      error.textContent = tooLong ? "Пароль слишком длинный. Максимум 256 байт." : "Придумайте пароль из 10 или более символов.";
+      error.textContent = tooLong ? "Пароль слишком длинный. Максимум 256 байт." : "Придумайте пароль из 4 или более символов.";
       error.hidden = false;
       password.focus();
       return;

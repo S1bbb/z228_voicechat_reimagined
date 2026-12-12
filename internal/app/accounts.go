@@ -18,7 +18,7 @@ const passwordPrompt = "Введите пароль аккаунта."
 const accountSessionTTL = 30 * 24 * time.Hour
 
 func validAccountPassword(password string) bool {
-	return len(password) <= 256 && utf8.RuneCountInString(password) >= 10 && strings.TrimSpace(password) != ""
+	return len(password) <= 256 && utf8.RuneCountInString(password) >= 4 && strings.TrimSpace(password) != ""
 }
 
 func passwordDigest(password string, salt []byte) []byte {
@@ -52,7 +52,7 @@ func (h *Hub) registrationPassword(ctx context.Context, s *session, nick, passwo
 
 func (h *Hub) newPasswordHash(s *session, password string) (string, string) {
 	if !validAccountPassword(password) {
-		return "", "Пароль должен содержать от 10 символов, не более 256 байт."
+		return "", "Пароль должен содержать от 4 символов, не более 256 байт."
 	}
 	if h.guard.blocked(s.ip) {
 		return "", "Слишком много попыток входа. Попробуйте через 15 минут."
@@ -107,7 +107,7 @@ func (h *Hub) accountLogin(ctx context.Context, s *session, m *inMsg) (nick, tok
 func (h *Hub) resetAccountPassword(s *session, m *inMsg) {
 	nick, ok := normalizeNick(m.Name)
 	if !ok || !validAccountPassword(m.AccountPassword) || !s.allow(3) {
-		s.sendError("Укажите ник и новый пароль от 10 символов, не более 256 байт.")
+		s.sendError("Укажите ник и новый пароль от 4 символов, не более 256 байт.")
 		return
 	}
 	select {
