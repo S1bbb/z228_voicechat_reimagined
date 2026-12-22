@@ -454,6 +454,10 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 	if err != nil {
 		log.Printf("avatars: %v", err)
 	}
+	bannerImages, err := h.opts.Store.BannerImages(ctx)
+	if err != nil {
+		log.Printf("banner images: %v", err)
+	}
 	bannerColors, err := h.opts.Store.BannerColors(ctx)
 	if err != nil {
 		log.Printf("banner colors: %v", err)
@@ -487,6 +491,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		"channelCreateRestricted": h.channelCreateRestricted.Load(),
 		"mediaToken":              s.mediaToken,
 		"avatars":                 avatars,
+		"bannerImages":            bannerImages,
 		"bannerColors":            bannerColors,
 		"roles":                   roles,
 		"userRoles":               userRoles,
@@ -876,7 +881,7 @@ func (h *Hub) handle(s *session, m *inMsg) {
 			return
 		}
 		h.broadcast("banner-color", map[string]any{"nickname": strings.ToLower(s.nickname), "color": m.Text}, nil)
-	case "set-avatar":
+	case "set-avatar", "set-banner":
 		if !s.allow(2) {
 			s.sendError("Слишком часто, подождите немного.")
 			return
@@ -889,9 +894,17 @@ func (h *Hub) handle(s *session, m *inMsg) {
 				ok = err == nil && h.canAttach(ctx, s, url, 0)
 			}
 			if !ok {
-				s.sendError("Аватарка должна быть картинкой (PNG, JPG, GIF, WebP).")
+				s.sendError("Не удалось установить изображение. Выберите PNG, JPEG, GIF или WebP.")
 				return
 			}
+		}
+		if m.Type == "set-banner" {
+			if err := st.SetBannerImage(ctx, s.nickname, url); err != nil {
+				s.sendError("Не удалось сохранить баннер.")
+				return
+			}
+			h.broadcast("banner", map[string]any{"nickname": strings.ToLower(s.nickname), "url": url}, nil)
+			return
 		}
 		if err := st.SetAvatar(ctx, s.nickname, url); err != nil {
 			log.Printf("avatar: %v", err)

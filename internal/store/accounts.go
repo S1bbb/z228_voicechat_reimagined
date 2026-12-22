@@ -215,3 +215,34 @@ func (s *Store) BannerColors(ctx context.Context) (map[string]string, error) {
 	}
 	return colors, rows.Err()
 }
+
+func (s *Store) SetBannerImage(ctx context.Context, nick, url string) error {
+	res, err := s.db.ExecContext(ctx, "UPDATE accounts SET banner_url=? WHERE nick_key=?", url, strings.ToLower(nick))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+func (s *Store) BannerImages(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT nick_key,banner_url FROM accounts WHERE banner_url<>''")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	images := make(map[string]string)
+	for rows.Next() {
+		var nick, url string
+		if err := rows.Scan(&nick, &url); err != nil {
+			return nil, err
+		}
+		images[nick] = url
+	}
+	return images, rows.Err()
+}

@@ -47,7 +47,7 @@ func Load() Config {
 		ServerSlogan:   envString("SERVER_SLOGAN", "кто не с нами - сосите хуй"),
 		ServerPassword: envString("SERVER_PASSWORD", ""),
 		AdminPassword:  envString("ADMIN_PASSWORD", envString("ADMIN_PANEL_PASSWORD", "")),
-		MaxUploadMB:    envInt("MAX_UPLOAD_MB", 25),
+		MaxUploadMB:    envInt("MAX_UPLOAD_MB", 100),
 
 		TLSDomain:    envString("TLS_DOMAIN", ""),
 		TLSEmail:     envString("TLS_EMAIL", ""),

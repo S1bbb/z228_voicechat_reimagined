@@ -322,12 +322,12 @@ export class Voice {
       .then(async () => {
         if (this.pc !== pc) return;
         await pc.setRemoteDescription({ type: "offer", sdp });
-        // m-line 0/1 — наши исходящие audio/video
+        // Порядок исходящих дорожек совпадает с SFU.Join.
+        const outgoing = [this.micTrack, this.screenTrack(), this.cameraTrack(), this.screenAudioTrack()];
         for (const t of pc.getTransceivers()) {
-          // m-line 0/1/2 — наши исходящие: микрофон, экран, камера
-          if (t.mid === "0" || t.mid === "1" || t.mid === "2") {
+          if (t.mid !== null && Number(t.mid) < outgoing.length) {
             if (t.direction !== "sendrecv") t.direction = "sendrecv";
-            const want = t.mid === "0" ? this.micTrack : t.mid === "1" ? this.screenTrack() : this.cameraTrack();
+            const want = outgoing[Number(t.mid)];
             if (t.sender.track !== want) await t.sender.replaceTrack(want);
             if (t.mid === "1") this.tuneVideoSender(t.sender);
             if (t.mid === "2") this.tuneCameraSender(t.sender);
@@ -362,37 +362,49 @@ export class Voice {
 
   onTrack(e) {
     const stream = e.streams[0];
-    const userId = stream ? stream.id : "";
+    const userId = stream ? stream.id.replace(/-screen$/, "") : "";
     if (!userId || userId === this.myId) return;
     const track = e.track;
     const r = this.remote.get(userId) || {};
     this.remote.set(userId, r);
+    // Chrome may reuse a receiver with its old track.id after renegotiation.
+    const audioSlot = stream.id.endsWith("-screen") ? "screenAudio" : "audio";
     if (track.kind === "audio") {
-      this.teardownAudio(r);
-      r.audio = this.buildAudio(userId, track);
+      this.teardownAudio(r, audioSlot);
+      r[audioSlot] = this.buildAudio(userId, track, audioSlot === "screenAudio");
+      if (audioSlot === "screenAudio") this.hooks.onRemoteVideo(userId);
     } else {
       // сервер называет треки "<id>-screen" и "<id>-camera"
       const slot = track.id.endsWith("-camera") ? "camera" : "video";
       r[slot] = { track, stream: new MediaStream([track]) };
       this.hooks.onRemoteVideo(userId, r[slot].stream);
     }
-    track.addEventListener("ended", () => {
+    const cleanup = () => {
+      track.removeEventListener("ended", cleanup);
+      stream.removeEventListener("removetrack", removed);
       const cur = this.remote.get(userId);
       if (!cur) return;
-      if (track.kind === "audio" && cur.audio && cur.audio.track === track) this.teardownAudio(cur);
+      if (cur[audioSlot]?.track === track) {
+        this.teardownAudio(cur, audioSlot);
+        if (audioSlot === "screenAudio") this.hooks.onRemoteVideo(userId);
+      }
       for (const slot of ["video", "camera"]) {
         if (cur[slot] && cur[slot].track === track) {
           cur[slot] = null;
           this.hooks.onRemoteVideo(userId, null);
         }
       }
-    });
+    };
+    const removed = event => { if (event.track === track) cleanup(); };
+    stream.addEventListener("removetrack", removed);
+    track.addEventListener("ended", cleanup);
   }
 
-  buildAudio(userId, track) {
+  buildAudio(userId, track, screen) {
     const ctx = this.audioCtx();
     const stream = new MediaStream([track]);
     const el = new Audio();
+    el.muted = true;
     el.autoplay = true;
     el.srcObject = stream;
     if (this.settings.outputDevice && el.setSinkId) el.setSinkId(this.settings.outputDevice).catch(() => {});
@@ -403,13 +415,13 @@ export class Voice {
     src.connect(analyser);
     const gain = ctx.createGain();
     src.connect(gain);
-    const a = { track, el, src, analyser, gain, routed: false, userId };
+    const a = { track, el, src, analyser, gain, routed: false, userId, screen };
     this.applyVolume(userId, a);
     return a;
   }
 
-  teardownAudio(r) {
-    const a = r.audio;
+  teardownAudio(r, slot) {
+    const a = r[slot];
     if (!a) return;
     try {
       a.el.pause();
@@ -417,13 +429,14 @@ export class Voice {
       a.src.disconnect();
       a.gain.disconnect();
     } catch {}
-    r.audio = null;
+    r[slot] = null;
   }
 
   dropRemote(userId) {
     const r = this.remote.get(userId);
     if (!r) return;
-    this.teardownAudio(r);
+    this.teardownAudio(r, "audio");
+    this.teardownAudio(r, "screenAudio");
     if (r.video || r.camera) this.hooks.onRemoteVideo(userId, null);
     this.remote.delete(userId);
     this.speaking.delete(userId);
@@ -449,24 +462,28 @@ export class Voice {
 
   setVolume(key, userId, percent) {
     this.volumes[key] = percent;
-    const r = this.remote.get(userId);
-    if (r && r.audio) this.applyVolume(userId, r.audio);
+    this.updateVolume(userId);
   }
 
   setLocalMute(key, userId, muted) {
     this.localMutes[key] = muted;
+    this.updateVolume(userId);
+  }
+
+  updateVolume(userId) {
     const r = this.remote.get(userId);
-    if (r && r.audio) this.applyVolume(userId, r.audio);
+    if (r?.audio) this.applyVolume(userId, r.audio);
+    if (r?.screenAudio) this.applyVolume(userId, r.screenAudio);
   }
 
   applyAllVolumes() {
-    for (const [id, r] of this.remote) if (r.audio) this.applyVolume(id, r.audio);
+    for (const id of this.remote.keys()) this.updateVolume(id);
   }
 
   applyVolume(userId, a) {
     const key = this.hooks.volumeKey(userId);
     const pct = this.volumes[key] ?? 100;
-    const silent = this.deafened || this.localMutes[key];
+    const silent = this.deafened || this.localMutes[key] || (a.screen && (this.remote.get(userId)?.screenMuted || !this.hooks.watchingScreen(userId)));
     const master = (this.settings.outputVolume ?? 100) / 100;
     const v = silent ? 0 : (pct / 100) * master;
     if (v <= 1) {
@@ -475,8 +492,8 @@ export class Voice {
         a.gain.disconnect();
         a.routed = false;
       }
-      a.el.muted = false;
       a.el.volume = v;
+      a.el.muted = false;
     } else {
       // громче 100% — только через WebAudio
       a.el.muted = true;
@@ -491,7 +508,7 @@ export class Voice {
   async setOutputDevice(id) {
     this.settings.outputDevice = id;
     for (const r of this.remote.values()) {
-      if (r.audio && r.audio.el.setSinkId) await r.audio.el.setSinkId(id || "").catch(() => {});
+      for (const a of [r.audio, r.screenAudio]) if (a?.el.setSinkId) await a.el.setSinkId(id || "").catch(() => {});
     }
     if (this.ctx && this.ctx.setSinkId) await this.ctx.setSinkId(id || "").catch(() => {});
     setSfxOutput(id);
@@ -544,7 +561,9 @@ export class Voice {
   /** Браузер не играет звук до первого клика: после автовозврата в голос «размораживаем» всё по клику. */
   unlockAudio() {
     this.audioCtx();
-    for (const r of this.remote.values()) if (r.audio) r.audio.el.play().catch(() => {});
+    for (const r of this.remote.values()) {
+      for (const a of [r.audio, r.screenAudio]) a?.el.play().catch(() => {});
+    }
     if (this.mic && this.mic.chain && this.mic.chain.resume) this.mic.chain.resume();
   }
 
@@ -622,17 +641,28 @@ export class Voice {
     return this.screenStream ? this.screenStream.getVideoTracks()[0] || null : null;
   }
 
+  screenAudioTrack() {
+    return this.screenStream?.getAudioTracks().find(track => track.readyState === "live") || null;
+  }
+
   async startScreen(quality = "1080p30") {
+    const pc = this.pc;
     if (!this.pc) return false;
     const [res, fps] = { "720p30": [720, 30], "1080p30": [1080, 30], "1080p60": [1080, 60], "1440p30": [1440, 30] }[quality] || [1080, 30];
     let stream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { height: { ideal: res }, frameRate: { ideal: fps, max: fps } },
-        audio: false,
+        audio: this.settings.screenAudio !== false,
+        systemAudio: this.settings.screenAudio === false ? "exclude" : "include",
+        selfBrowserSurface: "exclude",
       });
     } catch (e) {
       if (e.name !== "NotAllowedError") this.hooks.onError("Не удалось начать демонстрацию: " + e.message);
+      return false;
+    }
+    if (this.pc !== pc) {
+      stream.getTracks().forEach(t => t.stop());
       return false;
     }
     this.stopScreen(false);
@@ -647,9 +677,22 @@ export class Voice {
       }
     });
     const t = this.sendTransceiver("1");
-    if (t) {
-      await t.sender.replaceTrack(track);
-      this.tuneVideoSender(t.sender);
+    const sound = this.screenAudioTrack();
+    sound?.addEventListener("ended", () => {
+      if (this.screenStream !== stream) return;
+      this.sendTransceiver("3")?.sender.replaceTrack(null).catch(() => {});
+      this.hooks.onRemoteVideo();
+    });
+    try {
+      if (t) {
+        await t.sender.replaceTrack(track);
+        this.tuneVideoSender(t.sender);
+      }
+      await this.sendTransceiver("3")?.sender.replaceTrack(sound);
+    } catch {
+      this.stopScreen();
+      this.hooks.onError("Не удалось передать экран. Попробуйте ещё раз.");
+      return false;
     }
     return true;
   }
@@ -669,8 +712,7 @@ export class Voice {
     if (this.screenStream) this.screenStream.getTracks().forEach((t) => t.stop());
     this.screenStream = null;
     if (replace) {
-      const t = this.sendTransceiver("1");
-      if (t) t.sender.replaceTrack(null).catch(() => {});
+      for (const mid of ["1", "3"]) this.sendTransceiver(mid)?.sender.replaceTrack(null).catch(() => {});
     }
   }
 

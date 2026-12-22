@@ -180,3 +180,23 @@ func TestBannerColor(t *testing.T) {
 		}
 	}
 }
+
+func TestBannerImage(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	if _, err := st.Seen(ctx, "Демо"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetAccountPassword(ctx, "Демо", "test-hash"); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"/uploads/banner.gif", ""} {
+		if err := st.SetBannerImage(ctx, "Демо", value); err != nil {
+			t.Fatal(err)
+		}
+		images, err := st.BannerImages(ctx)
+		if err != nil || images["демо"] != value {
+			t.Fatalf("images: %v %v", images, err)
+		}
+	}
+}

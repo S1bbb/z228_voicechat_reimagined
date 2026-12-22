@@ -335,3 +335,24 @@ func TestDroppedAnswerRecovers(t *testing.T) {
 		t.Fatal("соединение пропало")
 	}
 }
+
+func TestStreamAudioFollowsScreenSubscription(t *testing.T) {
+	owner := &Peer{ID: "speaker"}
+	listener := &Peer{wantVideo: map[string]bool{}}
+	audio := &pubTrack{owner: owner, key: "speaker/screen-audio"}
+	if listener.wantsLocked(audio) {
+		t.Fatal("sound without a subscription")
+	}
+	listener.wantVideo["speaker/camera"] = true
+	if listener.wantsLocked(audio) {
+		t.Fatal("camera subscribed to screen audio")
+	}
+	listener.wantVideo["speaker/screen"] = true
+	if !listener.wantsLocked(audio) {
+		t.Fatal("missing screen audio")
+	}
+	delete(listener.wantVideo, "speaker/screen")
+	if listener.wantsLocked(audio) {
+		t.Fatal("still subscribed after closing screen")
+	}
+}

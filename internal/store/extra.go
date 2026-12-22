@@ -73,6 +73,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		return err
 	}
 	for _, c := range append([]struct{ table, column, def string }{
+		{"accounts", "banner_url", "TEXT NOT NULL DEFAULT ''"},
 		{"accounts", "banner_color", "TEXT NOT NULL DEFAULT ''"},
 		{"invites", "archived", "INTEGER NOT NULL DEFAULT 0"},
 		{"invites", "max_uses", "INTEGER NOT NULL DEFAULT 0"}, // 0 — без ограничения, 1 — разовый

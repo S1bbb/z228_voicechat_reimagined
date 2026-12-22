@@ -9,19 +9,20 @@ import (
 
 // Права ролей. Админ по паролю может всё; роль с правом "admin" — тоже.
 const (
-	PermAdmin          = "admin"    // всё: роли, ИИ, резервные копии и права ниже
-	PermAI             = "ai"       // звать ИИ (@ai, /ai)
-	PermMessages       = "messages" // удалять чужие сообщения
-	PermMute           = "mute"     // мьют для всех, отключить от голоса, перетаскивать между каналами
-	PermKick           = "kick"     // выгонять и банить
-	PermChannels       = "channels" // создавать, переименовывать, удалять каналы
-	PermInvites        = "invites"  // ключи доступа
-	PermCreateChannels = "create_channels"
-	PermCreateFolders  = "create_folders"
-	PermCreateLabels   = "create_labels" // создание ролей-меток без прав
+	PermAdmin           = "admin"    // всё: роли, ИИ, резервные копии и права ниже
+	PermAI              = "ai"       // звать ИИ (@ai, /ai)
+	PermMessages        = "messages" // удалять чужие сообщения
+	PermMute            = "mute"     // мьют для всех, отключить от голоса, перетаскивать между каналами
+	PermKick            = "kick"     // выгонять и банить
+	PermChannels        = "channels" // создавать, переименовывать, удалять каналы
+	PermUnlimitedUpload = "unlimited_upload"
+	PermInvites         = "invites" // ключи доступа
+	PermCreateChannels  = "create_channels"
+	PermCreateFolders   = "create_folders"
+	PermCreateLabels    = "create_labels" // создание ролей-меток без прав
 )
 
-var allPerms = []string{PermAdmin, PermAI, PermMessages, PermMute, PermKick, PermChannels, PermInvites, PermCreateChannels, PermCreateFolders, PermCreateLabels}
+var allPerms = []string{PermAdmin, PermAI, PermMessages, PermMute, PermKick, PermChannels, PermInvites, PermUnlimitedUpload, PermCreateChannels, PermCreateFolders, PermCreateLabels}
 
 // cmdPerm — какое право нужно для команды управления.
 var cmdPerm = map[string]string{

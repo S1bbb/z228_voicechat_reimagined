@@ -48,7 +48,7 @@ func mimeForExt(ext string) string {
 
 var safeExt = regexp.MustCompile(`^\.[a-z0-9]{1,8}$`)
 
-// HandleUpload — POST /api/upload, multipart с полем "file", заголовок X-Session: <id сессии>.
+// HandleUpload — POST /api/upload, multipart с полем "file", заголовки X-Session и X-Media-Token.
 func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -57,7 +57,7 @@ func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	session := h.sessions[r.Header.Get("X-Session")]
 	h.mu.Unlock()
-	if session == nil {
+	if session == nil || session.mediaToken == "" || r.Header.Get("X-Media-Token") != session.mediaToken {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -71,7 +71,11 @@ func (h *Hub) HandleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit := h.opts.MaxUploadBytes
-	r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
+	if h.can(session, PermUnlimitedUpload) {
+		limit = -1
+	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, limit+(64<<10))
+	}
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -124,12 +128,15 @@ func (h *Hub) saveUpload(origName string, src io.Reader, limit int64) (store.Att
 	if err != nil {
 		return store.Attachment{}, err
 	}
-	n, err := io.Copy(tmp, io.LimitReader(src, limit+1))
+	if limit >= 0 {
+		src = io.LimitReader(src, limit+1)
+	}
+	n, err := io.Copy(tmp, src)
 	cerr := tmp.Close()
 	if err == nil {
 		err = cerr
 	}
-	if err == nil && n > limit {
+	if err == nil && limit >= 0 && n > limit {
 		err = &http.MaxBytesError{Limit: limit}
 	}
 	if err != nil {

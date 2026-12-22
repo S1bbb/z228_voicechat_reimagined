@@ -78,7 +78,7 @@ z228 [флаги]
 
 У каждого флага есть переменная окружения: `PORT`, `HTTPS_PORT`, `RTC_PORT`, `DATA_DIR`, `SERVER_NAME`,
 `SERVER_SLOGAN`, `SERVER_PASSWORD`, `ADMIN_PASSWORD`, `RTC_PUBLIC_IP`, `TLS_DOMAIN`, а также `TLS_CERT_FILE`/`TLS_KEY_FILE`
-(свой сертификат), `TLS_EMAIL`, `CERT_EXTRA_IPS`, `MAX_UPLOAD_MB` (по умолчанию 25), `RTC_AUTO_PUBLIC_IP`,
+(свой сертификат), `TLS_EMAIL`, `CERT_EXTRA_IPS`, `MAX_UPLOAD_MB` (по умолчанию 100, для ролей с правом «Файлы без лимита» ограничение не действует), `RTC_AUTO_PUBLIC_IP`,
 `RTC_STUN_SERVER`, `LISTEN_HOST`, `WEB_DIR` (отдавать фронтенд с диска, для разработки: `-web-dir web/static`).
 
 ## Друзья из интернета (без Radmin)

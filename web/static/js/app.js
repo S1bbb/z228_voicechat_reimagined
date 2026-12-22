@@ -1,4 +1,5 @@
 import { $, $$, h, avatar, avatarColor, setAvatarSource, lsGet, lsSet, randomId, renderMarkdown, mentionsMe, isEmojiOnly, fmtTime, fmtFull, fmtStamp, fmtDay, sameDay, fmtSize } from "./util.js";
+import { editProfileImage } from "./profile-image.js";
 import { icon } from "./icons.js";
 import { Voice, micTest, voicePreview, sfx, unlockSfx, setSfxOutput, rtcConstructor, rtcDiagnostics, qualityLevel } from "./voice.js";
 import { noiseSuppressionSupported } from "./noise.js";
@@ -27,6 +28,7 @@ const DEFAULT_SETTINGS = {
   pushToTalk: false,
   pttKey: "",
   screenQuality: "1080p30",
+  screenAudio: true,
   videoDevice: "",
   sounds: true,
   dmSound: true,
@@ -51,7 +53,7 @@ const S = {
   me: null, // {id, nickname}
   admin: false,
   server: { name: "z228" },
-  maxUploadBytes: 25 << 20,
+  maxUploadBytes: 100 << 20,
   channels: [],
   users: [],
   view: "text", // "text" | "voice"
@@ -97,6 +99,7 @@ const voice = new Voice((type, payload) => send(type, payload), {
     desktopStateChanged();
   },
   onRemoteVideo: () => renderStage(),
+  watchingScreen: id => S.watching.has(id) && S.view === "voice" && S.stageVoiceId === voice.channelId && !document.hidden,
   onCameraEnded: () => {
     send("voice-state", { camera: false });
     renderVoicePanel();
@@ -149,7 +152,7 @@ const isTextLike = (ch) => !!ch && (ch.kind === "text" || ch.kind === "dm");
 const isDm = (id) => !!(S.dms || []).find((x) => x.id === id);
 
 // ---------- права ролей ----------
-const PERM_ORDER = ["create_folders", "create_channels", "create_labels", "channels", "ai", "messages", "mute", "kick", "invites", "admin"];
+const PERM_ORDER = ["create_folders", "create_channels", "create_labels", "channels", "ai", "messages", "mute", "kick", "invites", "unlimited_upload", "admin"];
 const PERM_LABELS = {
   ai: "Звать ИИ",
   messages: "Удалять чужие сообщения",
@@ -160,6 +163,7 @@ const PERM_LABELS = {
   create_channels: "Создавать каналы",
   create_labels: "Создавать метки",
   invites: "Ключи доступа",
+  unlimited_upload: "Файлы без лимита",
   admin: "Полный админ",
 };
 function myPerms() {
@@ -431,6 +435,15 @@ function onMessage(m) {
     case "role-created":
       toast(can("admin") ? "Роль создана." : "Метка создана.", "ok");
       return;
+    case "banner": {
+      if (m.url) S.bannerImages.set(m.nickname, m.url);
+      else S.bannerImages.delete(m.nickname);
+      for (const banner of $$("[data-profile-banner]")) {
+        if (banner.dataset.profileBanner === m.nickname) banner.style.backgroundImage = bannerImage(m.nickname);
+      }
+      if (m.nickname === S.me.nickname.toLowerCase() && settingsSection === "profile") renderSettings();
+      return;
+    }
     case "banner-color": {
       if (m.color) S.bannerColors.set(m.nickname, m.color);
       else S.bannerColors.delete(m.nickname);
@@ -471,7 +484,7 @@ function onMessage(m) {
     }
     case "member-gone": {
       const key = m.nickname.toLowerCase();
-      if (m.deleted) { delete S.userRoles[key]; delete S.avatars[key]; S.bannerColors?.delete(key); }
+      if (m.deleted) { delete S.userRoles[key]; delete S.avatars[key]; S.bannerColors?.delete(key); S.bannerImages?.delete(key); }
       for (const field of $$(".access-members input")) {
         if (field.value === key) field.closest("label").remove();
       }
@@ -537,6 +550,7 @@ function onReady(m) {
   S.labelRoleIds = new Set(m.labelRoleIds || []);
   S.labelRules = m.labelRules || {};
   S.avatars = m.avatars || {};
+  S.bannerImages = new Map(Object.entries(m.bannerImages || {}));
   S.bannerColors = new Map(Object.entries(m.bannerColors || {}));
   S.roles = m.roles || [];
   S.userRoles = m.userRoles || {};
@@ -945,7 +959,10 @@ async function toggleScreen() {
     send("voice-state", { screen: false });
   } else {
     const ok = await voice.startScreen(S.settings.screenQuality);
-    if (ok) send("voice-state", { screen: true });
+    if (ok) {
+      send("voice-state", { screen: true });
+      if (S.settings.screenAudio && !voice.screenAudioTrack()) toast("Трансляция без звука. При выборе источника включите передачу аудио.");
+    }
   }
   renderVoicePanel();
   renderStage();
@@ -994,6 +1011,7 @@ function updateVideoSubscriptions() {
   const sig = voice.joinId + "|" + keys.join(",");
   if (sig === lastVideoSubs) return;
   lastVideoSubs = sig;
+  voice.applyAllVolumes();
   send("video-subscribe", { keys, joinId: voice.joinId });
 }
 
@@ -2112,7 +2130,7 @@ async function submitComposer() {
 
 function addFiles(files) {
   for (const file of files) {
-    if (file.size > S.maxUploadBytes) {
+    if (!can("unlimited_upload") && file.size > S.maxUploadBytes) {
       toast(`«${file.name}» больше ${fmtSize(S.maxUploadBytes)}.`, "error");
       continue;
     }
@@ -2154,13 +2172,14 @@ function imageSize(url) {
   });
 }
 
-function upload(file, onProgress, holder) {
+function upload(file, onProgress, holder, channelId = S.textId) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     holder.xhr = xhr;
     xhr.open("POST", "/api/upload");
     xhr.setRequestHeader("X-Session", S.me.id);
-    xhr.setRequestHeader("X-Channel", String(S.textId));
+    xhr.setRequestHeader("X-Media-Token", S.mediaToken);
+    if (channelId) xhr.setRequestHeader("X-Channel", String(channelId));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       if (xhr.status === 200) {
@@ -2386,6 +2405,29 @@ function videoFor(key, stream, mirror = false) {
   return v;
 }
 
+function streamSoundButton(user, isMe) {
+  const remote = voice.remote.get(user.id);
+  const track = isMe ? voice.screenAudioTrack() : remote?.screenAudio?.track;
+  if (!track) return null;
+  const muted = isMe ? !track.enabled : !!remote.screenMuted;
+  const title = isMe
+    ? (muted ? "Передавать звук экрана" : "Отключить звук экрана для всех")
+    : (muted ? "Включить звук трансляции" : "Выключить звук трансляции");
+  return h("button.icon-btn", {
+    title, "aria-label": title, "aria-pressed": String(!muted),
+    html: icon(muted ? "headphonesOff" : "speaker", 18),
+    onclick: e => {
+      e.stopPropagation();
+      if (isMe) track.enabled = muted;
+      else {
+        remote.screenMuted = !muted;
+        voice.updateVolume(user.id);
+      }
+      renderStage();
+    },
+  });
+}
+
 function renderStage() {
   if (S.view !== "voice") return;
   const chId = S.stageVoiceId;
@@ -2445,6 +2487,7 @@ function renderStage() {
         h(
           "div.tile-actions",
           null,
+          watching ? streamSoundButton(u, isMe) : null,
           h("button.icon-btn", {
             html: icon("expand", 18),
             title: "Во весь экран",
@@ -3151,12 +3194,12 @@ function openLightbox(a, fromImg) {
 
 // ============================================================ модалки
 
-function modal({ title, body, okText = "Готово", cancelText = "Отмена", danger = false, onOk, init }) {
+function modal({ title, body, okText = "Готово", cancelText = "Отмена", danger = false, onOk, init, onClose }) {
   const back = h("div.modal-backdrop");
-  const close = () => back.remove();
+  const close = () => { back.remove(); onClose?.(); };
   const ok = h("button.btn" + (danger ? ".btn-danger" : ".btn-primary"), {
     onclick: () => {
-      if (onOk && onOk(back) === false) return;
+      if (onOk && onOk(back, close) === false) return;
       close();
     },
   }, okText);
@@ -3432,7 +3475,7 @@ function confirmSettingsExit(admin = false) {
 
 // A nonempty title links directly to the matching section heading.
 const settingsSearchTerms = {
-  profile: [["", "аватар фото ник фон цвет обложка"], ["Смена пароля", "пароль безопасность"]],
+  profile: [["", "аватар фото ник фон цвет обложка баннер gif"], ["Смена пароля", "пароль безопасность"]],
   voice: [
     ["", "голос устройство ввода вывод наушники динамики громкость"],
     ["Проверка микрофона", "микрофон тест"],
@@ -3935,7 +3978,17 @@ function settingsVideo(c) {
     );
   };
   fillCameras();
-  c.append(h("h3", null, "Демонстрация экрана"));
+  c.append(h("h3", null, "Демонстрация экрана"),
+    toggleRow("Звук трансляции", "При выборе вкладки или экрана разрешите передачу звука.", s.screenAudio, value => {
+      s.screenAudio = value;
+      saveSettings();
+      if (voice.screenStream) {
+        const sound = voice.screenAudioTrack();
+        if (sound) sound.enabled = value;
+        else if (value) toast("Запустите трансляцию заново и выберите источник со звуком.");
+        renderStage();
+      }
+    }));
   c.append(
     h(
       "label.field",
@@ -3965,9 +4018,14 @@ function profileColor(nick) {
   return S.bannerColors?.get(nick.toLowerCase()) || avatarColor(nick);
 }
 
+function bannerImage(nick) {
+  const url = S.bannerImages.get(nick.toLowerCase());
+  return url ? 'url("' + encodeURI(url) + '")' : "none";
+}
+
 function profileBanner(nick, className, ...children) {
   return h("div." + className, {
-    dataset: { profileBanner: nick.toLowerCase() }, style: { backgroundColor: profileColor(nick) },
+    dataset: { profileBanner: nick.toLowerCase() }, style: { backgroundColor: profileColor(nick), backgroundImage: bannerImage(nick) },
   }, ...children);
 }
 
@@ -4012,24 +4070,32 @@ function editProfileColor(nick) {
 function settingsProfile(c) {
   const nick = S.me.nickname;
   const has = !!S.avatars[nick.toLowerCase()];
-  const input = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", hidden: true });
-  const status = h("div.muted.small", { style: { marginTop: "8px" } });
-  input.onchange = async () => {
-    const file = input.files[0];
-    input.value = "";
-    if (!file) return;
-    status.textContent = "Загрузка…";
-    try {
-      const prepared = await prepareAvatar(file);
-      const res = await upload(prepared, () => {}, {});
-      send("set-avatar", { text: res.url });
-      status.textContent = "";
-      toast("Аватарка обновлена.", "ok");
-    } catch (e) {
-      status.textContent = "";
-      toast("Не удалось загрузить аватарку: " + e.message, "error");
-    }
+  const hasBanner = S.bannerImages.has(nick.toLowerCase());
+  const picker = banner => {
+    const field = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,.jpeg,.jpg,.jfif", hidden: true });
+    field.onchange = async () => {
+      const file = field.files[0];
+      field.value = "";
+      if (!file) return;
+      const owner = S.me.id;
+      try {
+        await editProfileImage(file, banner, modal, async (prepared, signal) => {
+          if (!S.ready || S.me.id !== owner) throw Error("Войдите заново.");
+          const holder = {};
+          signal.addEventListener("abort", () => holder.xhr?.abort(), { once: true });
+          const result = await upload(prepared, () => {}, holder, 0);
+          if (!signal.aborted && (S.me.id !== owner || !send(banner ? "set-banner" : "set-avatar", { text: result.url }))) {
+            throw Error("Соединение прервано. Попробуйте ещё раз.");
+          }
+        });
+      } catch (e) {
+        toast(e.message, "error");
+      }
+    };
+    return field;
   };
+  const input = picker(false);
+  const bannerInput = picker(true);
   const big = avatar(nick, 96);
   big.style.cursor = "pointer";
   big.title = "Сменить аватарку";
@@ -4040,8 +4106,11 @@ function settingsProfile(c) {
       "div.profile-edit",
       null,
       profileBanner(nick, "profile-edit-banner",
-        h("button.btn.btn-sm.banner-change", { onclick: () => editProfileColor(nick) },
-          h("span", { html: icon("edit", 15) }), "Цвет фона")),
+        h("button.btn.btn-sm.banner-change", { onclick: () => bannerInput.click() },
+          h("span", { html: icon("edit", 15) }), hasBanner ? "Сменить баннер" : "Добавить баннер"),
+        hasBanner
+          ? h("button.btn.btn-sm.banner-change", { onclick: () => send("set-banner", { text: "" }) }, "Убрать")
+          : h("button.btn.btn-sm.banner-change", { onclick: () => editProfileColor(nick) }, "Цвет фона")),
       h(
         "div.profile-edit-body",
         null,
@@ -4055,8 +4124,7 @@ function settingsProfile(c) {
         )
       )
     ),
-    status,
-    input
+    bannerInput, input
   );
   const current = h("input", { type: "password", required: true, autocomplete: "current-password", maxlength: 256 });
   const next = h("input", { type: "password", required: true, autocomplete: "new-password", minlength: 4, maxlength: 256 });
@@ -4081,21 +4149,6 @@ function settingsProfile(c) {
 }
 
 /** Квадратная обрезка до 256px; анимированные GIF небольшого размера оставляем как есть. */
-async function prepareAvatar(file) {
-  if (!file.type.startsWith("image/")) throw new Error("это не картинка");
-  if (file.type === "image/gif" && file.size <= 3 << 20) return file;
-  const bmp = await createImageBitmap(file);
-  const side = Math.min(bmp.width, bmp.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 256;
-  canvas.getContext("2d").drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 256, 256);
-  bmp.close?.();
-  const blob = await new Promise((res) => canvas.toBlob(res, "image/webp", 0.9));
-  if (blob && blob.type === "image/webp") return new File([blob], "avatar.webp", { type: "image/webp" });
-  const png = await new Promise((res) => canvas.toBlob(res, "image/png"));
-  return new File([png], "avatar.png", { type: "image/png" });
-}
-
 function settingsLook(c) {
   c.append(h("h2", null, "Внешний вид"));
   const groups = [

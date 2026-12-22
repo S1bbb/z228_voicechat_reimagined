@@ -1756,9 +1756,10 @@ a:hover {
   display: none;
   gap: 4px;
 }
-.tile:hover .tile-actions {
+.tile:hover .tile-actions, .tile:focus-within .tile-actions {
   display: flex;
 }
+@media (hover: none) { .tile-actions { display: flex; } }
 .tile-actions .icon-btn {
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
@@ -2796,14 +2797,40 @@ body.resizing video {
   background: var(--bg-secondary);
   max-width: 660px;
 }
+[data-profile-banner] {
+  background-size: cover;
+  background-position: center;
+}
+.crop-frame {
+  position: relative;
+  width: min(100%, 280px, 42vh);
+  aspect-ratio: 1;
+  background: var(--bg-secondary);
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.crop-frame:active { cursor: grabbing; }
+.crop-frame.wide { width: 100%; aspect-ratio: 5; border-radius: 6px; }
+.crop-frame img { position: absolute; max-width: none; max-height: none; pointer-events: none; }
+.crop-zoom { display: flex; align-items: center; gap: 12px; }
+.crop-zoom input { flex: 1; min-width: 0; }
+.modal:has(.crop-frame) { min-width: 0; width: min(440px, calc(100vw - 32px)); }
 .profile-edit-banner {
-  height: 80px;
+  width: 100%;
+  aspect-ratio: 5;
+  min-height: 92px;
+  padding: 8px;
+  gap: 6px;
   display: flex;
   justify-content: flex-end;
   align-items: flex-start;
 }
 .profile-edit-banner .banner-change {
-  margin: 10px;
+  margin: 0;
   gap: 6px;
   color: white;
   background: rgb(0 0 0 / 60%);

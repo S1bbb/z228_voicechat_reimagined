@@ -6,7 +6,7 @@
 // поэтому клиентам не нужен P2P, TURN или Radmin — достаточно, чтобы был доступен сервер.
 //
 // Переговоры всегда начинает сервер: он шлёт offer, клиент отвечает answer.
-// Первые три m-line — входящие от клиента: 0 — микрофон, 1 — демонстрация экрана, 2 — камера;
+// Первые четыре m-line — входящие от клиента: 0 — микрофон, 1 — демонстрация экрана, 2 — камера, 3 — звук экрана;
 // остальные — пересылаемые треки других участников.
 package sfu
 
@@ -128,7 +128,7 @@ func (s *SFU) Join(roomID, peerID string, signal Signal, onClosed func()) (*Peer
 	if err != nil {
 		return nil, err
 	}
-	for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeVideo} {
+	for _, kind := range []webrtc.RTPCodecType{webrtc.RTPCodecTypeAudio, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeVideo, webrtc.RTPCodecTypeAudio} {
 		if _, err := pc.AddTransceiverFromKind(kind, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
 			_ = pc.Close()
 			return nil, err
@@ -213,7 +213,7 @@ func (s *SFU) extraCandidates(c *webrtc.ICECandidate, base webrtc.ICECandidateIn
 	return out
 }
 
-// trackLabel — что это за входящий поток, по m-line: "audio", "screen" или "camera".
+// trackLabel — что это за входящий поток, по m-line: "audio", "screen", "camera" или "screen-audio".
 func trackLabel(pc *webrtc.PeerConnection, receiver *webrtc.RTPReceiver, remote *webrtc.TrackRemote) string {
 	for _, t := range pc.GetTransceivers() {
 		if t.Receiver() == receiver {
@@ -224,6 +224,8 @@ func trackLabel(pc *webrtc.PeerConnection, receiver *webrtc.RTPReceiver, remote 
 				return "screen"
 			case "2":
 				return "camera"
+			case "3":
+				return "screen-audio"
 			}
 		}
 	}
@@ -246,7 +248,11 @@ func (p *Peer) publish(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver,
 			}
 		}
 	}
-	local, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, p.ID+"-"+label, p.ID)
+	streamID := p.ID
+	if label == "screen-audio" {
+		streamID += "-screen"
+	}
+	local, err := webrtc.NewTrackLocalStaticRTP(remote.Codec().RTPCodecCapability, p.ID+"-"+label, streamID)
 	if err != nil {
 		log.Printf("RTC %s: track: %v", p.ID, err)
 		return
@@ -274,7 +280,7 @@ func (p *Peer) publish(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver,
 		switch {
 		case kind != "audio" || mode == AudioNormal:
 			_, writeErr = local.Write(buf[:n])
-		case mode == AudioHum && isOpus && !p.micOff.Load():
+		case label == "audio" && mode == AudioHum && isOpus && !p.micOff.Load():
 			if pkt := humReplacement(buf[:n], levelID); pkt != nil {
 				writeErr = local.WriteRTP(pkt)
 			}
@@ -468,10 +474,13 @@ func (p *Peer) SetAudioMode(mode AudioMode) { p.audioMode.Store(uint32(mode)) }
 
 func (p *Peer) SetMicOff(off bool) { p.micOff.Store(off) }
 
-// wantsLocked — пересылать ли участнику этот трек. Звук — всегда; видео (экран, камеру) — только
+// wantsLocked — пересылать ли участнику этот трек. Микрофон — всегда; экран со звуком и камеру — только
 // то, что он сейчас смотрит: иначе браузер принимал бы и декодировал чужие трансляции впустую,
 // а это заметно грузит процессор и сеть. Вызывать под p.mu.
 func (p *Peer) wantsLocked(t *pubTrack) bool {
+	if strings.HasSuffix(t.key, "/screen-audio") {
+		return p.wantVideo[t.owner.ID+"/screen"]
+	}
 	if t.remote.Kind() != webrtc.RTPCodecTypeVideo {
 		return true
 	}
