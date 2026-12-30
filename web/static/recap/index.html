@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Year Recap 2026 — ZALUPA228</title>
+  <link rel="icon" href="/logo.png" />
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <div id="landing">
+      <div id="invite" role="dialog" aria-labelledby="tit">
+        <button class="x round" aria-label="Закрыть" onclick="later()"></button>
+        <div id="banner"></div>
+
+        <h1 id="tit">Year Recap 2026</h1>
+        <p>
+          Кто заходил «на пять минут» и&nbsp;оставался до&nbsp;утра? Сначала посмотрим итоги сервера, а&nbsp;потом твои.
+        </p>
+        <button id="start" class="primary" onclick="start()">Смотреть итоги <span class="arr"></span></button>
+        <button class="link" onclick="later()">Позже</button>
+      </div>
+    </div>
+    <div id="story" hidden>
+      <header>
+        <div class="bar">
+          <img src="/logo.png" alt="Z228" /><b>Year Recap <em>2026</em></b>
+          <nav id="sections" aria-label="Разделы">
+            <button id="shared" onclick="render(0)">Весь сервер</button
+            ><button id="mine" onclick="render(split)">Мои итоги</button>
+          </nav>
+          <span class="spacer"></span
+          ><button
+            class="round"
+            id="help"
+            aria-label="Как считали"
+            title="Как считали"
+            onclick="el('about').showModal()"
+          >
+            i</button
+          ><button class="x round" aria-label="Закрыть" onclick="later()"></button>
+        </div>
+        <nav id="progress" aria-label="Страницы раздела"></nav>
+      </header>
+      <main id="stage" aria-live="polite"></main>
+      <footer>
+        <button id="prev" class="round" aria-label="Назад" onclick="go(-1)"><span class="arr"></span></button>
+        <div id="count"></div>
+        <div class="spacer"></div>
+        <button id="next" class="primary" onclick="go(1)"></button>
+      </footer>
+    </div>
+    <dialog id="about">
+      <button class="round x" aria-label="Закрыть" onclick="el('about').close()"></button>
+      <h2>Как считали</h2>
+      <p id="period"></p>
+      <p>
+        <b>Весь сервер.</b> Берём только открытые каналы. Лички, закрытые каналы, ответы бота и заблокированные ники
+        исключены.
+      </p>
+      <p>
+        <b>Вместе.</b> Если четверо провели в канале час, это один час вместе и четыре часа в сумме. Одновременные
+        встречи в разных каналах считаем один раз для времени вместе.
+      </p>
+      <p>
+        <b>Личное время.</b> Считаем присутствие в голосовом канале по нику, включая время с выключенным микрофоном.
+        Подключения короче пяти секунд пропускаем. Повторные подключения одного ника в одно время учитываем один раз.
+        Время с разными друзьями может пересекаться.
+      </p>
+    </dialog>
+    <script src="art.js"></script>
+    <script src="story.js"></script>
+  </body>
+</html>

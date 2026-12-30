@@ -11,6 +11,30 @@ import (
 
 const voiceTouchEvery = time.Minute
 
+func offerYearRecap(now time.Time) bool {
+	start := time.Date(2026, 12, 30, 0, 0, 0, 0, time.FixedZone("MSK", 3*3600))
+	return !now.Before(start)
+}
+
+func (h *Hub) sendYearRecap(s *session) {
+	// Гостевой ник не подтверждает право на историю этого аккаунта.
+	h.mu.Lock()
+	nick := ""
+	if h.sessions[s.id] == s && s.accountVerified {
+		nick = s.nickname
+	}
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	recap, err := h.opts.Store.YearRecap(ctx, nick, time.Now())
+	if err != nil {
+		log.Printf("year recap: %v", err)
+		s.send("year-recap", map[string]any{"error": true})
+		return
+	}
+	s.send("year-recap", map[string]any{"recap": recap})
+}
+
 // trackVoice — человек теперь в голосовом канале ch (0 — вышел из голоса).
 func (h *Hub) trackVoice(s *session, ch int64, name string) {
 	h.mu.Lock()

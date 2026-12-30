@@ -7,6 +7,7 @@ import { VOICE_FILTERS } from "./voicefx.js";
 import { isDesktop, initDesktop, desktopInfo, desktopPtt, desktopBinding, refreshInfo as refreshDesktopInfo, invoke as desktopInvoke, stateChanged as desktopStateChanged } from "./desktop.js";
 import { EMOJI_GROUPS, QUICK_REACTIONS } from "./emoji.js";
 import { maybeShowWhatsNew } from "./whatsnew.js";
+import { closeRecap, openRecap } from "./recap.js";
 
 // ============================================================ состояние
 
@@ -229,6 +230,7 @@ function connect() {
   };
   ws.onclose = () => {
     if (S.ws !== ws) return;
+    closeRecap();
     S.ws = null;
     const wasReady = S.ready;
     S.ready = false;
@@ -244,6 +246,7 @@ function connect() {
 }
 
 function disconnect() {
+  closeRecap();
   S.wsWanted = false;
   if (S.ws) {
     const ws = S.ws;
@@ -506,6 +509,10 @@ function onMessage(m) {
       S.aiMemory = m.items || [];
       if (isAdminSection()) renderSettings();
       return;
+    case "year-recap":
+      if (m.recap) openRecap(m.recap, () => lsSet("z228.recap.2026." + S.nick.toLowerCase(), "1"));
+      else toast("Не удалось собрать итоги. Попробуй ещё раз через меню сервера.");
+      return;
     case "voice-stats":
       if (S.onVoiceStats) S.onVoiceStats(m);
       return;
@@ -576,7 +583,11 @@ function onReady(m) {
   const initialId = isTextLike(channelById(S.textId)) ? S.textId : textChannels()[0]?.id || S.dms[0]?.id || 0;
   selectText(initialId, S.view !== "text");
   renderAll();
-  if (!S.newsChecked) {
+  const recapKey = "z228.recap.2026." + S.nick.toLowerCase();
+  if (m.offerRecap && !lsGet(recapKey, "")) {
+    send("year-recap");
+    S.newsChecked = true;
+  } else if (!S.newsChecked) {
     // «Что нового» — один раз за загрузку страницы, только тем, кто бывал тут раньше
     S.newsChecked = true;
     setTimeout(() => maybeShowWhatsNew(S.returning), 600);
@@ -5910,6 +5921,7 @@ function bindUi() {
     if (!serverMenu.hidden) return closeServerMenu();
     closeLayer();
     serverMenu.replaceChildren(
+      menuItem("Year Recap 2026", () => send("year-recap"), { iconName: "chart" }),
       menuItem("Личные настройки", () => openSettings(), { iconName: "gear" }),
       menuItem(canManage() ? "Настройки сервера" : "Войти как админ", () => openSettings(canManage() ? "server" : "admin"), { iconName: "crown" }),
       ...(S.installPrompt

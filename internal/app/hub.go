@@ -500,6 +500,7 @@ func (h *Hub) register(s *session, m *inMsg) bool {
 		"bot":                     botNick,
 		"perms":                   allPerms,
 		"accountToken":            s.accountToken,
+		"offerRecap":              offerYearRecap(time.Now()),
 	}
 	h.addLabelVisibility(s, ready, roles, userRoles, visible)
 	s.send("ready", ready)
@@ -956,6 +957,9 @@ func (h *Hub) handle(s *session, m *inMsg) {
 
 	case "pin", "pins", "poll-create", "poll-vote", "search":
 		h.handleMsgExtra(s, m)
+
+	case "year-recap":
+		h.sendYearRecap(s)
 
 	case "voice-stats":
 		if !h.can(s, PermAdmin) {
