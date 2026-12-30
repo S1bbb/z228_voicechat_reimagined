@@ -64,6 +64,7 @@ const S = {
   unread: new Map(), // channelId -> {count, mentions}
   typing: new Map(), // channelId -> Map(nick -> timeoutId)
   lastTypingSent: 0,
+  drafts: new Map(), // черновики неактивных чатов, только в памяти этой вкладки
   replyTo: null,
   pending: [], // загружаемые вложения
   editingId: 0,
@@ -319,10 +320,10 @@ function onMessage(m) {
       S.folders = m.folders || [];
       S.labelRoleIds = new Set(m.labelRoleIds || []);
       S.labelRules = m.labelRules || {};
+      pruneDrafts();
       if (S.view === "voice" && !channelById(S.stageVoiceId)) S.view = "text";
       if (!isTextLike(channelById(S.textId))) {
-        S.textId = 0;
-        selectText(textChannels()[0]?.id || S.dms[0]?.id);
+        selectText(textChannels()[0]?.id || S.dms[0]?.id || 0);
       }
       renderAll();
       if (isAdminSection()) renderSettings();
@@ -571,8 +572,9 @@ function onReady(m) {
   $("#serverName").textContent = S.server.name;
   $("#serverSlogan").textContent = S.server.slogan || "";
 
-  if (!isTextLike(channelById(S.textId))) S.textId = textChannels()[0]?.id || S.dms[0]?.id || 0;
-  selectText(S.textId, S.view !== "text");
+  pruneDrafts();
+  const initialId = isTextLike(channelById(S.textId)) ? S.textId : textChannels()[0]?.id || S.dms[0]?.id || 0;
+  selectText(initialId, S.view !== "text");
   renderAll();
   if (!S.newsChecked) {
     // «Что нового» — один раз за загрузку страницы, только тем, кто бывал тут раньше
@@ -679,9 +681,9 @@ function onHistory(m) {
     const have = new Set(st.list.map((x) => x.id));
     st.list = [...m.messages.filter((x) => !have.has(x.id)), ...st.list];
   }
-  if (m.channelId === S.textId) {
+  if (m.channelId === S.textId && S.view === "text") {
     renderMessages({ keepOffset: !!m.before, toBottom: !m.before });
-    markRead(m.channelId);
+    if (!document.hidden && isAtBottom()) markRead(m.channelId);
   }
 }
 
@@ -715,13 +717,13 @@ function onNewMessage(msg, nonce, from) {
     if (!st.list.some((x) => x.id === msg.id)) st.list.push(msg);
   }
   const mine = msg.author === S.me.nickname;
-  const visible = msg.channelId === S.textId && S.view === "text" && !document.hidden;
+  const active = msg.channelId === S.textId && S.view === "text";
+  const atBottom = active && isAtBottom();
   if (!mine) clearTyping(msg.channelId, msg.author);
-  if (msg.channelId === S.textId && st.loaded) {
-    const atBottom = isAtBottom();
+  if (active && st.loaded) {
     renderMessages({ toBottom: atBottom || mine });
   }
-  if (visible || mine) {
+  if ((atBottom && !document.hidden) || mine) {
     markRead(msg.channelId, msg.id);
     if (dm) renderMembers();
   } else {
@@ -736,6 +738,7 @@ function onNewMessage(msg, nonce, from) {
       notify(msg);
     }
     S.unread.set(msg.channelId, u);
+    if (active) updateJumpLatest();
     if (dm) renderMembers();
     renderChannels();
     updateTitle();
@@ -743,6 +746,9 @@ function onNewMessage(msg, nonce, from) {
 }
 
 function onMessageUpdate(msg) {
+  const draft = S.drafts.get(msg.channelId);
+  if (draft?.replyTo?.id === msg.id) draft.replyTo = msg;
+  if (S.replyTo?.id === msg.id) setReply(msg, false);
   const st = S.msgs.get(msg.channelId);
   if (!st) return;
   const i = st.list.findIndex((x) => x.id === msg.id);
@@ -758,10 +764,19 @@ function onMessageUpdate(msg) {
 }
 
 function onMessageDelete(id, channelId) {
+  const draft = S.drafts.get(channelId);
+  if (draft?.replyTo?.id === id) {
+    draft.replyTo = null;
+    if (!draft.text && !draft.pending.length) {
+      S.drafts.delete(channelId);
+      if (isDm(channelId)) renderMembers();
+      else renderChannels();
+    }
+  }
+  if (S.replyTo?.id === id) setReply(null);
   const st = S.msgs.get(channelId);
   if (!st) return;
   st.list = st.list.filter((x) => x.id !== id);
-  if (S.replyTo && S.replyTo.id === id) setReply(null);
   if (channelId === S.textId) renderMessages({});
 }
 
@@ -774,6 +789,7 @@ function markRead(channelId, lastId) {
   }
   if (S.unread.has(channelId)) {
     S.unread.delete(channelId);
+    if (channelId === S.textId) updateJumpLatest();
     if (isDm(channelId)) renderMembers();
     renderChannels();
     updateTitle();
@@ -826,21 +842,21 @@ function playSfx(kind) {
 // ============================================================ навигация
 
 function selectText(id, keepView = false) {
-  if (!isTextLike(channelById(id))) return;
+  if (id !== 0 && !isTextLike(channelById(id))) return;
+  if (S.textId !== id) switchComposer(id);
   S.textId = id;
   lsSet("z228.lastChannel", id);
   if (!keepView) S.view = "text";
   S.editingId = 0;
-  setReply(null);
-  const st = chStore(id);
-  if (!st.loaded) requestHistory(id);
+  if (id && !chStore(id).loaded) requestHistory(id);
   closeMobileSidebar();
   renderAll();
   renderPending();
   if (S.view === "text") {
+    autosize($("#composerInput"));
     renderMessages({ toBottom: true });
-    markRead(id);
-    if (!mobileLayout.matches) $("#composerInput").focus();
+    if (id && !document.hidden) markRead(id);
+    if (id && !mobileLayout.matches) $("#composerInput").focus();
   }
 }
 
@@ -971,6 +987,7 @@ async function toggleScreen() {
 // ============================================================ рендер: каналы
 
 function renderAll() {
+  const returningToChat = $("#chatView").hidden && S.view === "text";
   renderChannels();
   renderHeader();
   renderUserPanel();
@@ -980,6 +997,10 @@ function renderAll() {
   $("#stageView").hidden = S.view !== "voice";
   renderStage();
   renderComposerState();
+  if (returningToChat) {
+    renderMessages({ toBottom: true });
+    if (S.textId && !document.hidden) markRead(S.textId);
+  }
   updateVideoSubscriptions();
 }
 
@@ -1086,6 +1107,11 @@ function renderChannels() {
   if (focusedFolder?.startsWith("folder-")) document.getElementById(focusedFolder)?.focus({ preventScroll: true });
 }
 
+function draftIcon(id) {
+  if (!S.drafts.has(id)) return null;
+  return h("span.draft-icon", { html: icon("edit", 16), title: "Черновик", role: "img", "aria-label": "Черновик" });
+}
+
 function renderTextChannel(root, ch) {
   const u = S.unread.get(ch.id);
   const sel = S.view === "text" && S.textId === ch.id;
@@ -1097,7 +1123,7 @@ function renderTextChannel(root, ch) {
         onclick: () => selectText(ch.id),
         oncontextmenu: (e) => channelMenu(e, ch),
       },
-      h("span", { html: icon("hash", 20) }),
+      draftIcon(ch.id) || h("span", { html: icon("hash", 20) }),
       h("span.name", null, ch.name),
       ch.access ? channelLock() : null,
       u && u.mentions ? h("span.badge", null, u.mentions) : null
@@ -1294,7 +1320,7 @@ function renderMembers() {
             u.nickname,
             ch ? h("span.sub", null, (u.screen ? "🔴 Стримит в " : "🔊 ") + ch.name) : null
           ),
-          badge(u),
+          draftIcon(dm(u)?.id), badge(u),
           u.admin ? h("span.crown", { html: icon("crown", 14), title: "Администратор" }) : null
         )
       );
@@ -1318,7 +1344,8 @@ function renderMembers() {
         "button.member.offline",
         { onclick: () => open(m), oncontextmenu: (e) => userMenuByNick(e, m.nickname), title: m.lastSeen ? fmtFull(m.lastSeen) : "Не в сети" },
         h("span.avatar-wrap", null, avatar(m.nickname, 32)),
-        h("span.name", r ? { style: { color: r.color } } : null, m.nickname, m.lastSeen ? h("span.sub", null, "был(а) " + agoText(m.lastSeen)) : null), badge(m)
+        h("span.name", r ? { style: { color: r.color } } : null, m.nickname, m.lastSeen ? h("span.sub", null, "был(а) " + agoText(m.lastSeen)) : null),
+        draftIcon(dm(m)?.id), badge(m)
       )
     );
   }
@@ -1586,7 +1613,7 @@ function embedsEl(list) {
     if (e.kind === "image") {
       const img = h("img.embed-image", { src: e.image, loading: "lazy", referrerpolicy: "no-referrer", alt: "" });
       img.onerror = () => img.remove();
-      img.onload = () => isAtBottom(200) && scrollToBottom();
+      img.onload = onChatImageLoad;
       img.onclick = () => openLightbox({ url: e.image, name: e.url.split("/").pop() }, img);
       box.append(img);
       continue;
@@ -1612,7 +1639,7 @@ function embedsEl(list) {
     } else if (e.image) {
       const img = h("img.embed-thumb", { src: e.image, loading: "lazy", referrerpolicy: "no-referrer", alt: "" });
       img.onerror = () => img.remove();
-      img.onload = () => isAtBottom(200) && scrollToBottom();
+      img.onload = onChatImageLoad;
       img.onclick = () => openLightbox({ url: e.image, name: e.title || "" }, img);
       card.append(img);
     }
@@ -1865,7 +1892,7 @@ function attachmentsEl(list) {
     if (mime.startsWith("image/")) {
       const img = h("img.att-image", { src: url, alt: a.name, loading: "lazy", style: ratio });
       img.onclick = () => openLightbox({ ...a, url }, img);
-      img.onload = () => isAtBottom(200) && scrollToBottom();
+      img.onload = onChatImageLoad;
       box.append(img);
     } else if (mime.startsWith("video/")) {
       box.append(attachmentVideo(a));
@@ -1894,6 +1921,7 @@ function renderMessages({ keepOffset = false, toBottom = false } = {}) {
   const ch = channelById(S.textId);
   if (!isTextLike(ch)) {
     inner.replaceChildren();
+    $("#jumpLatest").hidden = true;
     return;
   }
   const st = chStore(S.textId);
@@ -1916,7 +1944,6 @@ function renderMessages({ keepOffset = false, toBottom = false } = {}) {
       )
     );
   }
-  const lastRead = S.lastRead[S.textId] || 0;
   let prev = null;
   for (const m of st.list) {
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) {
@@ -1926,13 +1953,29 @@ function renderMessages({ keepOffset = false, toBottom = false } = {}) {
     inner.append(messageEl(m, prev));
     prev = m;
   }
-  void lastRead;
   if (keepOffset) scroller.scrollTop = scroller.scrollHeight - offsetFromBottom;
   else if (toBottom || wasBottom) scrollToBottom();
   renderTyping();
+  updateJumpLatest();
 }
 
-function isAtBottom(slack = 80) {
+function onChatImageLoad(e) {
+  if (!e.target.isConnected || S.view !== "text") return;
+  if (!S.unread.has(S.textId) && isAtBottom(200)) scrollToBottom();
+  updateJumpLatest();
+}
+
+function updateJumpLatest() {
+  const btn = $("#jumpLatest");
+  btn.hidden = !S.textId || isAtBottom();
+  if (btn.hidden) return;
+  const count = S.unread.get(S.textId)?.count || 0;
+  const label = count ? count + " " + plural(count, "новое сообщение", "новых сообщения", "новых сообщений") : "Вниз";
+  const el = $("#latestLabel");
+  if (el.textContent !== label) el.textContent = label;
+}
+
+function isAtBottom(slack = 40) {
   const s = $("#messages");
   return s.scrollHeight - s.scrollTop - s.clientHeight < slack;
 }
@@ -2060,24 +2103,88 @@ function confirmDelete(m, skip) {
 
 // ============================================================ композер
 
+function releaseFile(p) {
+  p.removed = true;
+  if (p.xhr && !p.result) p.xhr.abort();
+  if (p.preview) URL.revokeObjectURL(p.preview);
+}
+
+function pruneDrafts() {
+  for (const [id, draft] of S.drafts) {
+    if (isTextLike(channelById(id))) continue;
+    draft.pending.forEach(releaseFile);
+    S.drafts.delete(id);
+  }
+}
+
+function resetComposer() {
+  for (const draft of S.drafts.values()) draft.pending.forEach(releaseFile);
+  S.drafts.clear();
+  S.pending.forEach(releaseFile);
+  S.pending = [];
+  $("#composerInput").value = "";
+  closeMentionPopup();
+  setReply(null);
+  renderPending();
+}
+
+function switchComposer(id) {
+  const ta = $("#composerInput");
+  closeMentionPopup();
+  if (!isTextLike(channelById(S.textId))) {
+    S.pending.forEach(releaseFile);
+  } else if (ta.value || S.replyTo || S.pending.length) {
+    S.drafts.set(S.textId, {
+      text: ta.value, start: ta.selectionStart, end: ta.selectionEnd,
+      replyTo: S.replyTo, pending: S.pending,
+    });
+  }
+  const draft = S.drafts.get(id);
+  S.drafts.delete(id);
+  S.lastTypingSent = 0;
+  S.pending = draft?.pending || [];
+  ta.value = draft?.text || "";
+  if (draft) ta.setSelectionRange(draft.start, draft.end);
+  setReply(draft?.replyTo || null, false);
+}
+
 function renderComposerState() {
   const ch = channelById(S.textId);
   const ta = $("#composerInput");
-  ta.placeholder = ch ? (ch.kind === "dm" ? `Написать @${ch.name}` : `Написать в #${ch.name}`) : "Написать…";
+  ta.placeholder = ch ? (ch.kind === "dm" ? `Написать @${ch.name}` : `Написать в #${ch.name}`) : "Выберите чат";
+  ta.setAttribute("aria-label", ta.placeholder);
+  ta.disabled = $("#attachBtn").disabled = $("#emojiBtn").disabled = !ch;
+  updateSendButton();
 }
 
-function setReply(m) {
+function updateSendButton() {
+  const btn = $("#sendBtn");
+  const error = S.pending.some(p => p.error);
+  const loading = S.pending.some(p => !p.result);
+  btn.disabled = !S.textId || loading || (!S.pending.length && !$("#composerInput").value.trim());
+  btn.title = error ? "Повторите загрузку или уберите файл" : loading ? "Файлы загружаются…" : "Отправить сообщение";
+  btn.setAttribute("aria-label", btn.title);
+}
+
+function setReply(m, focus = true) {
   S.replyTo = m;
   const bar = $("#replyBar");
+  const keepBottom = isAtBottom(2);
   bar.hidden = !m;
   bar.innerHTML = "";
   if (m) {
+    const preview = m.text?.trim().replace(/\|\|[\s\S]+?\|\|/g, "Спойлер") || m.attachments?.[0]?.name || m.poll?.question || "Вложение";
     bar.append(
-      h("span", null, "Ответ ", h("b", null, m.author)),
-      h("button.icon-btn", { html: icon("close", 16), onclick: () => setReply(null), title: "Отмена" })
+      h("span", { html: icon("reply", 18) }),
+      h("div.reply-summary", null, h("b", null, "Ответ ", m.author), h("span", null, preview)),
+      h("button.icon-btn", {
+        html: icon("close", 18), title: "Отменить ответ", "aria-label": "Отменить ответ",
+        onclick: () => { setReply(null); $("#composerInput").focus(); },
+      })
     );
-    $("#composerInput").focus();
+    if (focus) $("#composerInput").focus();
   }
+  if (keepBottom) scrollToBottom();
 }
 
 function autosize(ta) {
@@ -2085,18 +2192,18 @@ function autosize(ta) {
   ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.5) + "px";
 }
 
-async function submitComposer() {
+function submitComposer() {
+  if (!S.textId || S.view !== "text") return;
   const ta = $("#composerInput");
   const text = ta.value.replace(/\s+$/, "");
   if (S.pending.some((p) => p.error)) {
-    toast("Уберите файлы, которые не загрузились.", "error");
+    toast("Повторите загрузку или уберите файл с ошибкой.", "error");
     return;
   }
   if (!text.trim() && !S.pending.length) return;
   if (S.pending.some((p) => !p.result)) {
     toast("Дождитесь загрузки файлов…");
-    await Promise.all(S.pending.map((p) => p.promise.catch(() => {})));
-    if (S.pending.some((p) => !p.result)) return;
+    return;
   }
   const attachments = S.pending.map((p) => ({ ...p.result, width: p.width || 0, height: p.height || 0 }));
   const nonce = randomId(8);
@@ -2121,7 +2228,7 @@ async function submitComposer() {
   ta.value = "";
   autosize(ta);
   setReply(null);
-  for (const p of S.pending) if (p.preview) URL.revokeObjectURL(p.preview);
+  S.pending.forEach(releaseFile);
   S.pending = [];
   renderPending();
   renderMessages({ toBottom: true });
@@ -2129,6 +2236,7 @@ async function submitComposer() {
 }
 
 function addFiles(files) {
+  if (!S.textId || S.view !== "text") return;
   for (const file of files) {
     if (!can("unlimited_upload") && file.size > S.maxUploadBytes) {
       toast(`«${file.name}» больше ${fmtSize(S.maxUploadBytes)}.`, "error");
@@ -2138,29 +2246,41 @@ function addFiles(files) {
       toast("Не больше 10 файлов за раз.", "error");
       break;
     }
-    const p = { id: randomId(6), file, name: file.name || "file", progress: 0, result: null, error: null };
+    const p = { id: randomId(6), channelId: S.textId, file, name: file.name || "file" };
     if (file.type.startsWith("image/")) p.preview = URL.createObjectURL(file);
-    p.promise = (async () => {
-      if (p.preview) {
-        const dims = await imageSize(p.preview);
-        p.width = dims.w;
-        p.height = dims.h;
-      }
-      p.result = await upload(file, (f) => {
-        p.progress = f;
-        const bar = $(`.pending-file[data-id="${p.id}"] .progress > div`);
-        if (bar) bar.style.width = Math.round(f * 100) + "%";
-      }, p);
-      renderPending();
-    })().catch((e) => {
-      p.error = e.message;
-      renderPending();
-      toast(`Не удалось загрузить «${p.name}»: ${e.message}`, "error");
-    });
     S.pending.push(p);
+    uploadPending(p);
   }
   renderPending();
   $("#composerInput").focus();
+}
+
+async function uploadPending(p) {
+  p.error = null;
+  p.progress = 0;
+  try {
+    if (p.preview && !p.width) {
+      const dims = await imageSize(p.preview);
+      if (p.removed) return;
+      p.width = dims.w;
+      p.height = dims.h;
+    }
+    p.result = await upload(p.file, f => {
+      p.progress = Math.round(f * 100);
+      const status = $(`.pending-file[data-id="${p.id}"] .file-status`);
+      if (status) status.textContent = uploadStatus(p);
+    }, p, p.channelId);
+  } catch (e) {
+    if (p.removed) return;
+    p.error = e.message;
+    if (S.pending.includes(p)) toast(`Не удалось загрузить «${p.name}»: ${e.message}`, "error");
+  }
+  if (S.pending.includes(p)) renderPending();
+}
+
+function uploadStatus(p) {
+  if (p.result) return fmtSize(p.file.size);
+  return p.progress < 100 ? `Загрузка · ${p.progress}%` : "Обработка…";
 }
 
 function imageSize(url) {
@@ -2199,6 +2319,8 @@ function upload(file, onProgress, holder, channelId = S.textId) {
 }
 
 function renderPending() {
+  const keepBottom = isAtBottom(2);
+  updateSendButton();
   const box = $("#pendingFiles");
   box.hidden = !S.pending.length;
   box.innerHTML = "";
@@ -2207,15 +2329,19 @@ function renderPending() {
       h(
         "div.pending-file",
         { dataset: { id: p.id } },
-        h("div.thumb", null, p.preview ? h("img", { src: p.preview, alt: "" }) : h("span", { html: icon("file", 48) })),
-        h("div.name", { title: p.name }, p.error ? "⚠ " + p.name : p.name),
-        p.result || p.error ? null : h("div.progress", null, h("div", { style: { width: Math.round(p.progress * 100) + "%" } })),
+        h("div.thumb", null, p.preview ? h("img", { src: p.preview, alt: "" }) : h("span", { html: icon("file", 22) })),
+        h("div.file-info", null,
+          h("div.name", { title: p.name }, p.name),
+          p.error ? h("button.retry", {
+            title: p.error, "aria-label": "Повторить загрузку " + p.name,
+            onclick: () => { uploadPending(p); renderPending(); },
+          }, "Ошибка · Повторить") : h("span.file-status", null, uploadStatus(p))
+        ),
         h("button.icon-btn.remove", {
-          html: icon("trash", 18),
-          title: "Убрать",
+          html: icon("close", 18),
+          title: "Убрать", "aria-label": "Убрать " + p.name,
           onclick: () => {
-            if (p.xhr && !p.result) p.xhr.abort();
-            if (p.preview) URL.revokeObjectURL(p.preview);
+            releaseFile(p);
             S.pending = S.pending.filter((x) => x !== p);
             renderPending();
           },
@@ -2223,6 +2349,7 @@ function renderPending() {
       )
     );
   }
+  if (keepBottom) scrollToBottom();
 }
 
 // ---------- упоминания ----------
@@ -2269,6 +2396,7 @@ function applyMention(nick) {
   const ta = $("#composerInput");
   const end = ta.selectionStart;
   ta.value = ta.value.slice(0, mentionState.start) + "@" + nick + " " + ta.value.slice(end);
+  updateSendButton();
   const pos = mentionState.start + nick.length + 2;
   ta.setSelectionRange(pos, pos);
   closeMentionPopup();
@@ -2317,7 +2445,10 @@ function bindComposer() {
     }
   });
   ta.addEventListener("input", () => {
+    const keepBottom = isAtBottom(2);
+    updateSendButton();
     autosize(ta);
+    if (keepBottom) scrollToBottom();
     updateMentionPopup();
     const now = Date.now();
     if (ta.value && now - S.lastTypingSent > 3000) {
@@ -2352,6 +2483,7 @@ function bindComposer() {
     emojiPicker(e.currentTarget, (emoji) => {
       const pos = ta.selectionStart ?? ta.value.length;
       ta.value = ta.value.slice(0, pos) + emoji + ta.value.slice(pos);
+      updateSendButton();
       ta.focus();
       ta.setSelectionRange(pos + emoji.length, pos + emoji.length);
     });
@@ -2377,16 +2509,25 @@ function bindComposer() {
     if (files.length) addFiles(files);
   });
 
+  $("#jumpLatest").onclick = () => {
+    scrollToBottom();
+    markRead(S.textId);
+    updateJumpLatest();
+    if (!mobileLayout.matches) ta.focus();
+  };
   // подгрузка истории
   $("#messages").addEventListener("scroll", () => {
+    if (!S.textId || S.view !== "text") return;
+    updateJumpLatest();
     const s = $("#messages");
     const st = chStore(S.textId);
     if (s.scrollTop < 300 && st.loaded && st.hasMore && !st.loading && st.list.length) {
       const first = st.list.find((m) => typeof m.id === "number");
       if (first) requestHistory(S.textId, first.id);
     }
-    if (isAtBottom(20) && !document.hidden) markRead(S.textId);
+    if (S.unread.has(S.textId) && isAtBottom() && !document.hidden) markRead(S.textId);
   });
+  new ResizeObserver(updateJumpLatest).observe($("#messages"));
 }
 
 // ============================================================ сцена голосового канала
@@ -2517,7 +2658,7 @@ function renderStage() {
     const key = "user:" + u.id;
     const tile = h("div.tile" + (S.focusTile === key ? ".focused" : ""), { dataset: { key, speak: u.id }, onclick: (e) => userMenu(e, u) });
     if (S.speaking.has(u.id)) tile.classList.add("speaking");
-    tile.style.background = `color-mix(in srgb, ${avatarColor(u.nickname)} 35%, #1e1f22)`;
+    tile.style.setProperty("--participant-color", avatarColor(u.nickname));
     const cam = u.camera ? (isMe ? voice.cameraStream : voice.remoteCamera(u.id)) : null;
     if (cam) tile.classList.add("has-video");
     tile.append(
@@ -2579,8 +2720,7 @@ function layoutStage() {
   let best = 0;
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
-    // столбик из плиток выглядит плохо — рядов не больше, чем колонок (3 → 2+1, 4 → 2×2)
-    if (rows > cols) continue;
+    // Учитываем и вертикальную раскладку, когда по ширине тесно.
     const w = Math.min((W - TILE_GAP * (cols - 1)) / cols, ((H - TILE_GAP * (rows - 1)) / rows) * TILE_RATIO);
     if (w > best) best = w;
   }
@@ -2868,6 +3008,7 @@ function userMenu(e, u) {
         const ta = $("#composerInput");
         if (S.view !== "text") selectText(S.textId);
         ta.value += (ta.value && !ta.value.endsWith(" ") ? " " : "") + "@" + u.nickname + " ";
+        updateSendButton();
         ta.focus();
       })
     );
@@ -3447,9 +3588,11 @@ function restoreDrafts(d) {
 
 function confirmSettingsExit(admin = false) {
   const title = admin ? "Выйти из админки?" : "Выйти из аккаунта?";
+  const hasDrafts = S.drafts.size || $("#composerInput").value.trim() || S.pending.length || S.replyTo;
   const description = admin
     ? "Вы останетесь в чате. Для повторного входа в админку понадобится пароль администратора."
-    : "Вы вернётесь на экран входа и отключитесь от голосового канала.";
+    : "Вы вернётесь на экран входа и отключитесь от голосового канала." +
+      (hasDrafts ? " Черновики в каналах и личных сообщениях не сохранятся." : "");
   const action = admin ? "Выйти из админки" : "Выйти";
   const dialog = h("dialog.modal.settings-confirm", {
     "aria-labelledby": "settings-confirm-title",
@@ -4182,7 +4325,6 @@ const PALETTES = [
   ["frogs", "🐸 Жабки"],
   ["sheep", "🐑 Овечки"],
   ["beer", "🍺 Пивная"],
-  ["arcade", "🕹️ Аркада"],
 ];
 
 const DESIGNS = [
@@ -5328,8 +5470,11 @@ function applyTheme() {
   document.documentElement.dataset.theme = S.settings.theme === "light" ? "light" : "dark";
   const d = S.settings.design;
   document.documentElement.dataset.design = DESIGNS.some(([id]) => id === d) ? d : DEFAULT_SETTINGS.design;
-  const p = S.settings.palette;
-  document.documentElement.dataset.palette = PALETTES.some(([id]) => id === p) ? p : "default";
+  if (!PALETTES.some(([id]) => id === S.settings.palette)) {
+    S.settings.palette = DEFAULT_SETTINGS.palette;
+    saveSettings();
+  }
+  document.documentElement.dataset.palette = S.settings.palette;
   const chromeColor = isIPhone ? "--bg-primary" : "--bg-tertiary";
   $('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue(chromeColor).trim();
 }
@@ -5487,6 +5632,7 @@ $("#loginMode").onclick = () => {
 };
 
 function showLogin(error, needPassword, needAccountPassword) {
+  resetComposer();
   if (settingsEl) closeSettings();
   closeServerMenu();
   lastPersonalSection = "voice";

@@ -280,6 +280,37 @@ a:hover {
 
 /* ---------- вход ---------- */
 
+/* Палитра формы входа не меняет оформление чата. */
+:root[data-palette="default"][data-theme="dark"] .login {
+  --bg-tertiary: #101318;
+  --bg-primary: #1c212a;
+  --bg-input: #262d38;
+  --border: #343c49;
+  --text-muted: #a4afbf;
+}
+:root[data-palette="default"][data-theme="dark"][data-design="islands"] .login {
+  --bg-tertiary: #0d1016;
+  --bg-primary: #1a202b;
+  --bg-input: #242d3a;
+  --border: #2b3443;
+  --text-normal: #e4e9f1;
+  --interactive-normal: #a4afbf;
+}
+:root[data-palette="default"][data-theme="light"] .login {
+  --bg-tertiary: #e8eef5;
+  --bg-primary: #fff;
+  --bg-input: #f4f7fb;
+  --border: #dbe2ed;
+  --text-normal: #273446;
+  --text-muted: #59697f;
+  --header-primary: #152034;
+  --brand: #047994;
+  --brand-hover: #066882;
+}
+.login button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
 .login {
   overflow-y: auto;
   position: fixed;
@@ -288,22 +319,60 @@ a:hover {
   place-items: center;
   padding: 16px;
   background:
-    radial-gradient(1200px 600px at 10% 0%, rgba(34, 211, 238, 0.22), transparent 60%),
-    radial-gradient(900px 500px at 100% 100%, rgba(235, 69, 158, 0.25), transparent 60%),
+    radial-gradient(ellipse at 30% 20%, rgb(34 211 238 / 14%), transparent 50%),
+    radial-gradient(ellipse at 70% 80%, rgb(127 99 245 / 16%), transparent 55%),
+    radial-gradient(circle, color-mix(in srgb, var(--text-muted) 13%, transparent) 1px, transparent 1px) center / 24px 24px,
     var(--bg-tertiary);
 }
 .login-card {
   margin-block: auto;
-  width: min(440px, 100%);
+  width: min(400px, 100%);
   padding: 32px;
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
   background: var(--bg-primary);
-  box-shadow: var(--shadow);
+  box-shadow: 0 22px 72px rgb(9 17 33 / 17%);
   text-align: center;
 }
 .login-logo {
-  border-radius: 24px;
-  margin-bottom: 8px;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  margin-bottom: 10px;
+  box-shadow: 0 6px 24px rgb(111 101 255 / 24%);
+}
+.login-card .field > span, .login-card .label {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--text-normal);
+}
+.login-card input, #loginBtn {
+  height: 46px;
+  border-radius: 11px;
+  font-size: 16px;
+}
+.login-card input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  padding-inline-start: 14px;
+}
+.login-card input:focus {
+  border-color: var(--brand);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--brand-dim);
+}
+.login-card .login-key-toggle { color: var(--mention-text); font-weight: 600; }
+.login-card .login-key-toggle:hover { text-decoration: underline; }
+#loginMode { margin: 4px auto; text-align: center; }
+#loginKeyToggle { display: block; min-height: 36px; margin-top: -6px; }
+#loginHint:empty { display: none; }
+.login-card .login-app {
+  padding-top: 16px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  color: var(--text-muted);
 }
 .login-password { position: relative; }
 .login-password input { padding-right: 48px; }
@@ -311,12 +380,16 @@ a:hover {
 .login-password .icon-btn[aria-pressed="true"] { color: var(--brand); }
 .login-card input[readonly] { color: var(--text-muted); }
 .login-card h1 {
-  margin: 4px 0;
-  font-size: 24px;
+  margin: 10px 0 6px;
+  font-size: 26px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   color: var(--header-primary);
 }
 .login-card > p {
   margin: 0 0 20px;
+  line-height: 1.45;
+  font-size: 14px;
 }
 
 /* ---------- раскладка ---------- */
@@ -444,8 +517,8 @@ a:hover {
 .login-brand {
   font-weight: 800;
   letter-spacing: 0.08em;
-  color: var(--brand);
-  font-size: 14px;
+  color: var(--text-muted);
+  font-size: 12px;
   margin-bottom: 4px;
 }
 
@@ -765,6 +838,13 @@ a:hover {
 .voice-panel-actions .icon-btn.active {
   color: var(--success);
 }
+#vpLeave {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+#vpLeave:hover {
+  background: color-mix(in srgb, var(--danger) 22%, transparent);
+}
 
 .user-panel {
   height: var(--bottom-row-height);
@@ -888,6 +968,33 @@ a:hover {
   flex-direction: column;
   position: relative;
 }
+.history-pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.jump-latest {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px 8px 16px;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--bg-floating);
+  color: var(--header-primary);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  font-weight: 600;
+}
+.jump-latest:hover { border-color: var(--brand); }
+.jump-latest .ico, .draft-icon { color: var(--mention-text); }
+.draft-icon { display: grid; place-items: center; flex: 0 0 20px; }
 .messages {
   flex: 1;
   overflow-y: auto;
@@ -1389,12 +1496,18 @@ a:hover {
 .composer-wrap {
   padding: 0 16px var(--bottom-row-inset);
   flex-shrink: 0;
+  max-height: calc(100% - 24px);
 }
 .composer-surface {
   border-radius: 12px;
   background: var(--bg-input);
+  max-height: 100%;
+  overflow-y: auto;
 }
 .composer {
+  position: sticky;
+  bottom: 0;
+  background: inherit;
   display: flex;
   align-items: flex-end;
   gap: 4px;
@@ -1411,7 +1524,8 @@ a:hover {
   font-size: 16px;
   line-height: 22px;
   padding: 5px 4px;
-  max-height: 50vh;
+  /* Оставляем место для истории и прикреплённых файлов над клавиатурой. */
+  max-height: clamp(44px, var(--app-height, 100dvh) - 300px, 50vh);
 }
 .composer textarea:disabled {
   cursor: not-allowed;
@@ -1426,8 +1540,16 @@ a:hover {
   background: var(--brand);
   color: var(--on-brand);
 }
-.composer > .composer-send:hover {
+.composer > .composer-send:enabled:hover {
   background: var(--brand-hover);
+}
+.composer > .composer-send:disabled {
+  background: transparent;
+  color: var(--text-muted);
+  cursor: default;
+}
+.composer-surface:focus-within {
+  outline: 1px solid var(--brand);
 }
 .composer-reply {
   display: flex;
@@ -1439,26 +1561,35 @@ a:hover {
   font-size: 14px;
   color: var(--text-muted);
 }
-.composer-reply b {
-  color: var(--header-primary);
+.composer-reply .reply-summary { flex: 1; min-width: 0; }
+.composer-reply .reply-summary > * {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.composer-reply b, .composer-reply > span { color: var(--mention-text); }
 .composer-files {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   overflow-x: auto;
-  padding: 16px 16px 8px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--bg-modifier-hover);
 }
 .pending-file {
-  width: 180px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(250px, 100%);
   flex-shrink: 0;
   background: var(--bg-secondary);
-  border-radius: 6px;
-  padding: 8px;
-  position: relative;
+  border-radius: 8px;
+  padding: 6px;
 }
 .pending-file .thumb {
-  height: 120px;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
   border-radius: 4px;
   display: grid;
   place-items: center;
@@ -1469,36 +1600,28 @@ a:hover {
 .pending-file .thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
+.pending-file .file-info { flex: 1; min-width: 0; }
 .pending-file .name {
-  font-size: 13px;
-  margin-top: 6px;
+  font-size: 14px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pending-file .progress {
-  height: 3px;
-  background: var(--bg-tertiary);
-  border-radius: 2px;
-  margin-top: 4px;
-  overflow: hidden;
+.pending-file .file-status, .pending-file .retry {
+  font-size: 13px;
+  color: var(--text-muted);
 }
-.pending-file .progress > div {
-  height: 100%;
-  background: var(--brand);
-  width: 0;
-  transition: width 0.1s;
+.pending-file .retry {
+  color: var(--mention-text);
+  text-decoration: underline;
+  min-height: 26px;
 }
-.pending-file .remove {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  background: var(--bg-primary);
-  border-radius: 6px;
-  color: var(--danger);
-  box-shadow: var(--shadow);
+.pending-file .remove:hover { color: var(--danger); }
+@media (max-width: 760px), (pointer: coarse) {
+  .pending-file .remove, .composer-reply .icon-btn { width: 44px; height: 44px; }
+  .jump-latest, .pending-file .retry { min-height: 44px; }
 }
 .typing {
   min-height: 18px;
@@ -1651,7 +1774,13 @@ a:hover {
   position: relative;
 }
 :root[data-theme="light"] .stage {
-  background: #1e1f22;
+  background: #fff;
+  & .stage-join { color: var(--header-primary); }
+  & .round-btn.off { box-shadow: inset 0 0 0 1px var(--border); }
+  & .tile[data-speak] { background: color-mix(in srgb, var(--participant-color) 17%, white); }
+}
+.tile[data-speak] {
+  background: color-mix(in srgb, var(--participant-color) 35%, #1e1f22);
 }
 .stage-grid {
   flex: 1;
@@ -3521,11 +3650,6 @@ body.dragging-user .channel {
   & .user-panel > .icon-btn:hover {
     background: var(--bg-modifier-active);
   }
-  & #vpLeave,
-  & #vpLeave:hover {
-    background: var(--danger);
-    color: #2a0a0a;
-  }
   & .main-header {
     height: 56px;
     padding: 0 10px 0 20px;
@@ -4458,7 +4582,7 @@ mark {
     var(--bg-tertiary);
 }
 
-/* ---------- картинки палитр (web/static/art): жабки, овечки, пиво, аркада ---------- */
+/* ---------- картинки палитр (web/static/art): жабки, овечки, пиво ---------- */
 
 :root[data-palette="frogs"] {
   --mascot: url("/art/frog.svg");
@@ -4471,27 +4595,20 @@ mark {
   --mascot-peek: -46px; /* у овечки глаза ниже — выглядывает сильнее */
 }
 
-/* пиво и аркада */
 :root[data-palette="beer"] {
   --mascot: url("/art/beer.svg");
   --mascot-tile: url("/art/beer-tile.svg");
   --mascot-peek: -30px; /* из-за поля видна пена */
 }
-:root[data-palette="arcade"] {
-  --mascot: url("/art/arcade.svg");
-  --mascot-tile: url("/art/arcade-tile.svg");
-  --mascot-peek: -34px;
-}
-
 /* узор на фоне переписки */
-:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .messages {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"]) .messages {
   background-image: var(--mascot-tile);
   background-size: 180px 180px;
   background-attachment: local;
 }
 
 /* в приветствии канала вместо решётки — зверь */
-:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .chat-welcome .welcome-icon {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"]) .chat-welcome .welcome-icon {
   width: 104px;
   height: 96px;
   border-radius: 0;
@@ -4502,7 +4619,7 @@ mark {
 }
 
 /* зверь выглядывает из-за поля ввода */
-:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .composer-wrap {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"]) .composer-wrap {
   position: relative;
   &::before {
     content: "";
@@ -4522,7 +4639,7 @@ mark {
 }
 
 /* на экране входа — тоже */
-:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"], [data-palette="arcade"]) .login-logo {
+:root:is([data-palette="frogs"], [data-palette="sheep"], [data-palette="beer"]) .login-logo {
   content: var(--mascot);
   width: 104px;
   height: 96px;
@@ -4658,90 +4775,6 @@ mark {
     radial-gradient(1200px 600px at 10% 0%, rgba(242, 179, 61, 0.3), transparent 60%),
     radial-gradient(900px 500px at 100% 100%, rgba(255, 245, 220, 0.18), transparent 60%),
     var(--bg-tertiary);
-}
-
-/* 🕹️ Аркада — чёрный с неоном */
-:root[data-palette="arcade"][data-theme="light"] {
-  --bg-tertiary: #d9d5f0;
-  --bg-secondary: #e6e3f8;
-  --bg-secondary-alt: #dfdbf4;
-  --bg-primary: #f6f4ff;
-  --bg-floating: #ffffff;
-  --bg-modifier-hover: rgba(40, 30, 100, 0.06);
-  --bg-modifier-active: rgba(40, 30, 100, 0.1);
-  --bg-modifier-selected: rgba(196, 18, 159, 0.14);
-  --bg-input: #ffffff;
-  --bg-message-hover: rgba(40, 30, 100, 0.03);
-  --bg-mention: rgba(10, 159, 196, 0.1);
-  --border-mention: #0a9fc4;
-  --border: #c8c2e8;
-  --text-normal: #1a1636;
-  --text-muted: #555080;
-  --text-faint: #7a76a0;
-  --header-primary: #100c2a;
-  --interactive-normal: #555080;
-  --interactive-hover: #1a1636;
-  --interactive-active: #08061a;
-  --channel-default: #555080;
-  --brand: #c4129f;
-  --brand-hover: #a30e84;
-  --brand-dim: rgba(196, 18, 159, 0.16);
-  --on-brand: #ffffff;
-  --mention-text: #0a7c9a;
-  --link: #0a7c9a;
-  --success: #0f9d58;
-  --code-bg: #e6e3f8;
-  --spoiler: #9a94c8;
-  --scroll-thumb: #bdb6e4;
-  --shadow: 0 8px 16px rgba(30, 20, 80, 0.14);
-}
-:root[data-palette="arcade"][data-design]:not([data-theme="light"]) {
-  --bg-tertiary: #07060f;
-  --bg-secondary: #0e0c1d;
-  --bg-secondary-alt: #0b0a18;
-  --bg-primary: #120f26;
-  --bg-floating: #08071a;
-  --bg-modifier-hover: rgba(61, 242, 255, 0.06);
-  --bg-modifier-active: rgba(61, 242, 255, 0.1);
-  --bg-modifier-selected: rgba(255, 43, 214, 0.16);
-  --bg-input: #1b1738;
-  --bg-message-hover: rgba(61, 242, 255, 0.03);
-  --bg-mention: rgba(61, 242, 255, 0.1);
-  --border-mention: #3df2ff;
-  --border: #2a2350;
-  --text-normal: #e8e6ff;
-  --text-muted: #9a94c8;
-  --text-faint: #6c66a0;
-  --header-primary: #ffffff;
-  --interactive-normal: #9a94c8;
-  --interactive-hover: #e8e6ff;
-  --channel-default: #8f89c0;
-  --brand: #ff2bd6;
-  --brand-hover: #ff5be0;
-  --brand-dim: rgba(255, 43, 214, 0.18);
-  --on-brand: #1a0016;
-  --mention-text: #7ffcff;
-  --link: #3df2ff;
-  --success: #39ff88;
-  --code-bg: #1b1738;
-  --spoiler: #08071a;
-  --scroll-thumb: #2f2860;
-}
-:root[data-palette="arcade"] .login {
-  background:
-    radial-gradient(1200px 600px at 10% 0%, rgba(255, 43, 214, 0.28), transparent 60%),
-    radial-gradient(900px 500px at 100% 100%, rgba(61, 242, 255, 0.24), transparent 60%),
-    var(--bg-tertiary);
-}
-/* аркадные заголовки: моноширинный шрифт капсом, в тёмной теме — неоновое свечение */
-:root[data-palette="arcade"] :is(.chat-welcome h1, .login-brand, .main-header h2, .category) {
-  font-family: var(--mono);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-:root[data-palette="arcade"]:not([data-theme="light"]) :is(.chat-welcome h1, .login-brand) {
-  color: #fff;
-  text-shadow: 0 0 6px rgba(255, 43, 214, 0.9), 0 0 18px rgba(255, 43, 214, 0.5);
 }
 
 .feature-account-form { display: grid; gap: 12px; max-width: 420px; }
@@ -4933,4 +4966,3 @@ mark {
 .palette-preview[data-sample="frogs"] { background: linear-gradient(110deg,#739a72 45%,#d1e6c6 46%); }
 .palette-preview[data-sample="sheep"] { background: linear-gradient(110deg,#92bad2 45%,#eef8fa 46%); }
 .palette-preview[data-sample="beer"] { background: linear-gradient(110deg,#653f25 45%,#ebaa44 46%); }
-.palette-preview[data-sample="arcade"] { background: linear-gradient(110deg,#192138 45%,#1bdaca 46%); }
